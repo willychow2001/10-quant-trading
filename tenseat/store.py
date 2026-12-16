@@ -1,0 +1,53 @@
+"""Durable SQLite ledger; account data is stored as integer USD cents."""
+from contextlib import contextmanager
+import sqlite3
+
+
+class Store:
+    def __init__(self, path=":memory:"):
+        self.db = sqlite3.connect(path, isolation_level=None)
+        self.db.row_factory = sqlite3.Row
+        self.db.execute("PRAGMA foreign_keys=ON")
+        self.db.executescript("""
+        CREATE TABLE IF NOT EXISTS state(id INTEGER PRIMARY KEY CHECK(id=1), body TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS runs(
+          event_id TEXT, strategy TEXT, snapshot TEXT NOT NULL, body TEXT NOT NULL,
+          status TEXT NOT NULL, reasons TEXT NOT NULL DEFAULT '[]', shares INTEGER NOT NULL DEFAULT 0,
+          PRIMARY KEY(event_id,strategy));
+        CREATE TABLE IF NOT EXISTS seats(
+          event_id TEXT, strategy TEXT, seat INTEGER CHECK(seat BETWEEN 1 AND 10),
+          commitment TEXT NOT NULL, vote TEXT,
+          PRIMARY KEY(event_id,strategy,seat),
+          FOREIGN KEY(event_id,strategy) REFERENCES runs(event_id,strategy));
+        CREATE TABLE IF NOT EXISTS positions(
+          event_id TEXT, strategy TEXT, symbol TEXT NOT NULL, shares INTEGER NOT NULL CHECK(shares>0),
+          entry_cents INTEGER NOT NULL, cost_cents INTEGER NOT NULL, mark_cents INTEGER NOT NULL,
+          opened_at TEXT NOT NULL, plan TEXT NOT NULL,
+          PRIMARY KEY(event_id,strategy),
+          FOREIGN KEY(event_id,strategy) REFERENCES runs(event_id,strategy));
+        CREATE TABLE IF NOT EXISTS fills(
+          id INTEGER PRIMARY KEY, event_id TEXT NOT NULL, strategy TEXT NOT NULL,
+          side TEXT NOT NULL CHECK(side IN ('BUY','SELL')), shares INTEGER NOT NULL CHECK(shares>0),
+          price_cents INTEGER NOT NULL, gross_cents INTEGER NOT NULL, fee_cents INTEGER NOT NULL,
+          at TEXT NOT NULL, reason TEXT NOT NULL,
+          UNIQUE(event_id,strategy,side),
+          FOREIGN KEY(event_id,strategy) REFERENCES runs(event_id,strategy));
+        CREATE TABLE IF NOT EXISTS ledger(
+          id INTEGER PRIMARY KEY, kind TEXT NOT NULL, delta_cents INTEGER NOT NULL,
+          fill_id INTEGER UNIQUE REFERENCES fills(id), at TEXT NOT NULL,
+          units_delta TEXT NOT NULL DEFAULT '0');
+        CREATE TABLE IF NOT EXISTS bars(id TEXT PRIMARY KEY, body TEXT NOT NULL);
+        """)
+
+    @contextmanager
+    def atomic(self):
+        self.db.execute("BEGIN IMMEDIATE")
+        try:
+            yield
+            self.db.execute("COMMIT")
+        except BaseException:
+            self.db.execute("ROLLBACK")
+            raise
+
+    def close(self):
+        self.db.close()

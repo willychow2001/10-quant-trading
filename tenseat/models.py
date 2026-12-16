@@ -14,6 +14,13 @@ HK = timezone(timedelta(hours=8), "Asia/Hong_Kong")
 D = Decimal
 
 
+def utc_instant(at: datetime) -> str:
+    """Exact offset-independent identity, without floating-point epoch conversion."""
+    if at.utcoffset() is None:
+        raise ValueError("Timestamp must have an explicit UTC offset")
+    return at.astimezone(timezone.utc).isoformat(timespec="microseconds")
+
+
 def decimal_input(value):
     if isinstance(value, (float, bool)):
         raise ValueError("Use decimal strings or integers, never binary floats/bools")

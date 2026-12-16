@@ -7,7 +7,7 @@ Environment: Windows, Python 3.13.14, SQLite 3.50.4, Pydantic 2.12.5, pytest 9.0
 ## Executed checks
 
 1. `.venv/Scripts/python -m pip install -e ".[test]"` — succeeded, editable package built and installed. Package installation used the package index; simulation execution did not use a service.
-2. Baseline `.venv/Scripts/python -m pytest -q` — 77 passed; **post-review suite: 123 passed in 1.36s**, with an autouse fixture rejecting socket connections, DNS resolution and UDP sends for every test.
+2. Baseline `.venv/Scripts/python -m pytest -q` — 77 passed; first review fixes: 123 passed; **current suite: 135 passed in 1.74s**, with an autouse fixture rejecting socket connections, DNS resolution and UDP sends for every test.
 3. Documented PowerShell `fixture`, persisted `replay --input`, and reopened `report --at 2026-01-05T10:30:00+08:00` — succeeded; parsed report objects were exactly equal. Final cash USD 99,482.90, realized P&L −USD 517.10, fees USD 2, two fills and no open positions.
 4. `git diff --check` — passed. Local virtual environment, caches, package metadata and SQLite databases are ignored; temporary CLI JSON output is removed from the deliverable.
 
@@ -49,6 +49,16 @@ Deposit replay IDs are now mandatory because equal timestamp/amount cannot disti
 The account-level drawdown limit is fixed at creation to avoid phase-dependent position thresholds and later config changes erasing protection. Prior-mark aging is transient missing valuation data, while actual explicitly stale input remains a persistent halt; no deposit or report clears a persisted halt. Same-instant symbol bars must be contiguous in replay and should be supplied with `process_bars` in embeddings. Singleton calls may conservatively defer same-instant new entries rather than use a previously processed symbol's future close. Bars must strictly follow recorded decision time; interval/tick-level eligibility is outside the supplied OHLC schema. These choices and migration behavior are documented in README.md; no reviewer finding was dismissed.
 
 ## Remaining boundaries
+
+### GPT fd7 recheck: durable bar identity
+
+The GPT recheck of `fd7f9d6193c823c862fe47d86145881dac12b36a` confirmed its original findings fixed but found that an identical symbol/instant under a new bar ID could turn `ENTRY_BAR_TARGET_ORDER_UNKNOWN` into a same-instant TARGET exit through the embedding API. This finding is valid and fixed at the Engine/storage boundary.
+
+The new `bar_instants` table has a primary key on exact symbol plus normalized microsecond UTC instant, and a unique foreign key to the bar ID. The Engine checks it under `BEGIN IMMEDIATE` before chronology/financial mutation; table constraints back that guard. Identity, bar and fills roll back together. Existing bars are transactionally backfilled when opening an older M1 database; conflicting legacy histories are refused rather than repaired or chosen between.
+
+Twelve new regression cases in `tests/test_bar_identity.py` cover identical/changed payloads and equivalent UTC offsets, with and without SQLite restart; exact same-ID retry no-ops; unchanged whole report/cash/positions/P&L after rejection; a legitimate later target exit; rejection of the whole mixed-symbol batch before mutation; fill/before-commit failpoint rollback and retry; valid legacy backfill, conflicting legacy backfill rollback with original records preserved; and the database uniqueness constraint itself.
+
+Reran the **unmodified** independent command `.venv/Scripts/python -B C:/Users/VisMed/AppData/Local/Temp/m1_gpt_recheck_fd7.py`: original deposit restart, invalid-deposit preflight and corrupt-symbol cases still print PASS; its previously accepted new-ID observation now ends at the expected `ValueError: Bar symbol/instant already processed under a different ID`. The script's old success path does not catch that new rejection, so this is an intentional nonzero exit for the corrected input boundary, not a claim that the unmodified script completed. The full 135-case suite asserts unchanged financial state and later legitimate exit explicitly.
 
 Independent GPT and Gemini Neon **rechecks of the fixes** are pending with the coordinator; their baseline reviews are complete. No independent approval of the final fixes is claimed by this implementation worker. No live data, real accounts, real trades, scheduling or deployment were accessed or performed.
 

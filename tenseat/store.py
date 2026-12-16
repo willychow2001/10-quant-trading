@@ -2,6 +2,8 @@
 from contextlib import contextmanager
 import sqlite3
 
+from .models import Bar, utc_instant
+
 
 class Store:
     def __init__(self, path=":memory:"):
@@ -38,11 +40,35 @@ class Store:
           fill_id INTEGER UNIQUE REFERENCES fills(id), at TEXT NOT NULL,
           units_delta TEXT NOT NULL DEFAULT '0');
         CREATE TABLE IF NOT EXISTS bars(id TEXT PRIMARY KEY, body TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS bar_instants(
+          symbol TEXT NOT NULL, at_utc TEXT NOT NULL,
+          bar_id TEXT UNIQUE NOT NULL REFERENCES bars(id),
+          PRIMARY KEY(symbol,at_utc));
         CREATE TABLE IF NOT EXISTS deposits(
           id TEXT PRIMARY KEY, body TEXT NOT NULL, ledger_id INTEGER UNIQUE NOT NULL REFERENCES ledger(id));
         """)
         if "decided_at" not in {r[1] for r in self.db.execute("PRAGMA table_info(runs)")}:
             self.db.execute("ALTER TABLE runs ADD COLUMN decided_at TEXT")
+        # Upgrade pre-identity M1 histories atomically. Never choose one of two
+        # conflicting observations or rewrite their already-simulated financial history.
+        try:
+            with self.atomic():
+                for row in self.db.execute("SELECT id,body FROM bars ORDER BY id").fetchall():
+                    bar = Bar.model_validate_json(row["body"])
+                    if row["id"] != bar.id:
+                        raise ValueError("Stored bar ID does not match its payload")
+                    key = (bar.symbol, utc_instant(bar.at))
+                    existing = self.db.execute("SELECT bar_id FROM bar_instants WHERE symbol=? AND at_utc=?", key).fetchone()
+                    if existing and existing[0] != bar.id:
+                        raise ValueError("Existing history has conflicting symbol/instant bars; use a new simulation database")
+                    by_id = self.db.execute("SELECT symbol,at_utc FROM bar_instants WHERE bar_id=?", (bar.id,)).fetchone()
+                    if by_id and tuple(by_id) != key:
+                        raise ValueError("Stored bar identity metadata does not match its payload")
+                    if not existing:
+                        self.db.execute("INSERT INTO bar_instants VALUES(?,?,?)", (*key, bar.id))
+        except BaseException:
+            self.db.close()
+            raise
 
     @contextmanager
     def atomic(self):

@@ -5,7 +5,7 @@ from decimal import Decimal, ROUND_CEILING, ROUND_FLOOR, ROUND_HALF_UP
 import json
 from typing import Callable
 
-from .models import Bar, Choice, Config, D, Event, HK, Vote, canonical, commitment, digest, deposit_cents
+from .models import Bar, Choice, Config, D, Event, HK, Vote, canonical, commitment, digest, deposit_cents, utc_instant
 from .store import Store
 
 
@@ -400,10 +400,14 @@ class Engine:
         if any(b.at != at for b in bars):
             raise ValueError("Bar batch timestamps must match")
         unique = {}
+        by_id = {}
         for bar in bars:
             if bar.symbol in unique and unique[bar.symbol] != bar:
                 raise ValueError("Only one bar per symbol and timestamp is supported")
             unique[bar.symbol] = bar
+            if bar.id in by_id and by_id[bar.id] != bar:
+                raise ValueError("Bar ID reused with changed data")
+            by_id[bar.id] = bar
         with self.store.atomic():
             new = []
             for bar in unique.values():
@@ -412,6 +416,10 @@ class Engine:
                     if previous[0] != canonical(bar):
                         raise ValueError("Bar ID reused with changed data")
                 else:
+                    identity = self.db.execute("SELECT bar_id FROM bar_instants WHERE symbol=? AND at_utc=?",
+                                               (bar.symbol, utc_instant(bar.at))).fetchone()
+                    if identity:
+                        raise ValueError("Bar symbol/instant already processed under a different ID")
                     new.append(bar)
             if not new:
                 return
@@ -421,6 +429,7 @@ class Engine:
             fresh = {}
             for bar in new:
                 self.db.execute("INSERT INTO bars VALUES(?,?)", (bar.id, canonical(bar)))
+                self.db.execute("INSERT INTO bar_instants VALUES(?,?,?)", (bar.symbol, utc_instant(bar.at), bar.id))
                 state = self._state()
                 stale = set(state.get("stale_symbols", []))
                 if bar.stale or (self._now() - at).total_seconds() > self.config.max_quote_age_seconds:

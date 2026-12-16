@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from datetime import date, datetime, time, timedelta, timezone
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from enum import Enum
 from hashlib import sha256
 import json
@@ -17,13 +17,27 @@ D = Decimal
 def decimal_input(value):
     if isinstance(value, (float, bool)):
         raise ValueError("Use decimal strings or integers, never binary floats/bools")
-    result = D(value)
+    try:
+        result = D(value)
+    except (InvalidOperation, TypeError, ValueError) as exc:
+        raise ValueError("Invalid decimal money") from exc
     if not result.is_finite():
         raise ValueError("Money must be finite")
     return result
 
 
 Money = Annotated[Decimal, BeforeValidator(decimal_input)]
+
+
+def deposit_cents(value):
+    amount = decimal_input(value)
+    # SQLite INTEGER bounds and cent rounding are validated before stream mutation.
+    if amount <= 0 or amount > D(2**63 - 1) / 100:
+        raise ValueError("Deposit must be positive and fit SQLite integer cents")
+    result = int((amount * 100).to_integral_value(rounding=ROUND_HALF_UP))
+    if result <= 0:
+        raise ValueError("Deposit rounds to zero cents")
+    return result
 
 
 class Frozen(BaseModel):
@@ -94,7 +108,7 @@ class Choice(str, Enum):
 
 
 class Vote(Frozen):
-    seat: int = Field(ge=1, le=10)
+    seat: int = Field(ge=1, le=10, strict=True)
     choice: Choice
     evidence_ids: tuple[str, ...] = ()
     reason: str = "synthetic fixture"

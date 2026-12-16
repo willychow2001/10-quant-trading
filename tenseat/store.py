@@ -13,6 +13,7 @@ class Store:
         CREATE TABLE IF NOT EXISTS runs(
           event_id TEXT, strategy TEXT, snapshot TEXT NOT NULL, body TEXT NOT NULL,
           status TEXT NOT NULL, reasons TEXT NOT NULL DEFAULT '[]', shares INTEGER NOT NULL DEFAULT 0,
+          decided_at TEXT,
           PRIMARY KEY(event_id,strategy));
         CREATE TABLE IF NOT EXISTS seats(
           event_id TEXT, strategy TEXT, seat INTEGER CHECK(seat BETWEEN 1 AND 10),
@@ -37,7 +38,11 @@ class Store:
           fill_id INTEGER UNIQUE REFERENCES fills(id), at TEXT NOT NULL,
           units_delta TEXT NOT NULL DEFAULT '0');
         CREATE TABLE IF NOT EXISTS bars(id TEXT PRIMARY KEY, body TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS deposits(
+          id TEXT PRIMARY KEY, body TEXT NOT NULL, ledger_id INTEGER UNIQUE NOT NULL REFERENCES ledger(id));
         """)
+        if "decided_at" not in {r[1] for r in self.db.execute("PRAGMA table_info(runs)")}:
+            self.db.execute("ALTER TABLE runs ADD COLUMN decided_at TEXT")
 
     @contextmanager
     def atomic(self):
@@ -46,7 +51,20 @@ class Store:
             yield
             self.db.execute("COMMIT")
         except BaseException:
-            self.db.execute("ROLLBACK")
+            if self.db.in_transaction:
+                self.db.execute("ROLLBACK")
+            raise
+
+    @contextmanager
+    def read(self):
+        """One consistent read snapshot, without acquiring a write transaction."""
+        self.db.execute("BEGIN")
+        try:
+            yield
+            self.db.execute("COMMIT")
+        except BaseException:
+            if self.db.in_transaction:
+                self.db.execute("ROLLBACK")
             raise
 
     def close(self):

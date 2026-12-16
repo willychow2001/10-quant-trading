@@ -1,13 +1,12 @@
 """Local JSON input only; commands never obtain prices or evidence from a service."""
 import argparse
 from datetime import datetime
-from decimal import Decimal
 import json
 from pathlib import Path
 
 from .engine import Engine
 from .fixtures import fake_event, fake_replay, fake_votes
-from .models import Bar, Config, Event, Frozen, HK, Vote
+from .models import Bar, Config, Event, Frozen, HK, Money, Vote, deposit_cents
 from .store import Store
 from pydantic import Field, model_validator
 from typing import Literal
@@ -27,7 +26,8 @@ class Record(Frozen):
     event: Event | None = None
     votes: tuple[Vote, ...] = ()
     bar: Bar | None = None
-    amount: str | None = None
+    id: str | None = Field(default=None, min_length=1)
+    amount: Money | None = None
 
     @model_validator(mode="after")
     def required_payload(self):
@@ -37,6 +37,12 @@ class Record(Frozen):
             raise ValueError("Bar record requires bar")
         if self.kind == "deposit" and (self.amount is None or self.at is None):
             raise ValueError("Deposit record requires amount and at")
+        if self.kind == "deposit":
+            if self.id is None:
+                raise ValueError("Deposit record requires a durable id")
+            deposit_cents(self.amount)
+        if len({v.seat for v in self.votes}) != len(self.votes):
+            raise ValueError("Duplicate seat")
         return self
 
     @property
@@ -52,22 +58,57 @@ class Replay(Frozen):
         times = [r.timestamp for r in self.records]
         if times != sorted(times):
             raise ValueError("Replay records must already be chronological; input is never silently sorted")
+        deposits = {}
+        bars = {}
+        bar_ids = {}
+        active_bar_time = None
+        closed_bar_times = set()
+        for record in self.records:
+            if record.kind == "bar":
+                if record.timestamp in closed_bar_times:
+                    raise ValueError("Simultaneous bars must be contiguous")
+                active_bar_time = record.timestamp
+            elif active_bar_time is not None:
+                closed_bar_times.add(active_bar_time)
+                active_bar_time = None
+            if record.kind == "deposit":
+                identity = (record.at, deposit_cents(record.amount))
+                if record.id in deposits and deposits[record.id] != identity:
+                    raise ValueError("Deposit ID reused with changed data")
+                deposits[record.id] = identity
+            if record.kind == "bar":
+                if record.bar.id in bar_ids and bar_ids[record.bar.id] != record.bar:
+                    raise ValueError("Bar ID reused with changed data")
+                bar_ids[record.bar.id] = record.bar
+                key = (record.timestamp, record.bar.symbol)
+                if key in bars and bars[key] != record.bar:
+                    raise ValueError("Only one bar per symbol and timestamp is supported")
+                bars[key] = record.bar
         return self
 
 
 def replay(engine, clock, records):
     """Validate the complete stream before applying any record."""
     parsed = Replay.model_validate(records)
-    for record in parsed.records:
+    index = 0
+    while index < len(parsed.records):
+        record = parsed.records[index]
         clock.at = record.timestamp
         if record.kind == "event":
             result = engine.run_once(record.event, list(record.votes))
             if "SNAPSHOT_CONFLICT" in result["reasons"]:
                 raise ValueError("SNAPSHOT_CONFLICT: replay cannot replace a frozen event")
         elif record.kind == "bar":
-            engine.process_bar(record.bar)
+            batch = []
+            while index < len(parsed.records) and parsed.records[index].kind == "bar" and parsed.records[index].timestamp == clock.at:
+                batch.append(parsed.records[index].bar)
+                index += 1
+            engine.process_bars(batch)
+            continue
         else:
-            engine.deposit(Decimal(record.amount))
+            if not engine.deposit(record.amount, deposit_id=record.id):
+                raise ValueError(f"Deposit refused: {record.id}; account requires fresh trusted valuation")
+        index += 1
     engine.expire_day(clock.at.astimezone(HK).date())
     return engine.report()
 

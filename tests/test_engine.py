@@ -195,7 +195,7 @@ def test_entry_gap_through_stop_rejected(desk):
     assert result["fills"] == [] and "ENTRY_AT_OR_BELOW_STOP" in result["events"][0]["reasons"]
 
 
-@pytest.mark.parametrize("cash,expected", [("100", 1), ("99", 0)])
+@pytest.mark.parametrize("cash,expected", [("101", 1), ("100", 0), ("99", 0)])
 def test_cash_sizing_includes_fee_and_never_zero_share_fill(cash, expected):
     clock = Clock(fake_event().cutoff)
     store = Store()

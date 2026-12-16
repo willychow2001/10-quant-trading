@@ -1,11 +1,11 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal, ROUND_CEILING, ROUND_FLOOR, ROUND_HALF_UP
 import json
 from typing import Callable
 
-from .models import Bar, Choice, Config, D, Event, HK, Vote, canonical, commitment, digest
+from .models import Bar, Choice, Config, D, Event, HK, Vote, canonical, commitment, digest, deposit_cents
 from .store import Store
 
 
@@ -32,10 +32,18 @@ class Engine:
                 if initial <= 0:
                     raise ValueError("Initial cash must be at least one cent")
                 state = {"cash": initial, "units": str(dollars(initial)), "high_nav": "100",
-                         "halt": [], "last_at": None, "max_drawdown": "0"}
+                         "halt": [], "last_at": None, "max_drawdown": "0",
+                         "drawdown_limit": str(self.config.max_drawdown), "stale_symbols": []}
                 self.db.execute("INSERT INTO state VALUES(1,?)", (canonical(state),))
                 self.db.execute("INSERT INTO ledger(kind,delta_cents,at,units_delta) VALUES('INITIAL',?,?,?)",
                                 (initial, self._now().isoformat(), str(dollars(initial))))
+            else:
+                state = self._state()
+                if "drawdown_limit" not in state:
+                    first = self.db.execute("SELECT body FROM runs ORDER BY rowid LIMIT 1").fetchone()
+                    state["drawdown_limit"] = (json.loads(first[0])["config"]["max_drawdown"]
+                                               if first else str(self.config.max_drawdown))
+                    self._save(state)
 
     def _now(self):
         now = self.clock()
@@ -68,7 +76,7 @@ class Engine:
         return self._state()["cash"] + sum(
             row["shares"] * row["mark_cents"] for row in self.db.execute("SELECT * FROM positions"))
 
-    def _drawdown(self, threshold=None):
+    def _drawdown(self):
         state = self._state()
         nav = D(self._equity()) / D(state["units"])
         high = max(D(state["high_nav"]), nav)
@@ -76,19 +84,41 @@ class Engine:
         state["high_nav"] = str(high)
         state["max_drawdown"] = str(max(D(state["max_drawdown"]), dd))
         self._save(state)
-        if dd >= (threshold if threshold is not None else self.config.max_drawdown):
+        if dd >= self._drawdown_limit():
             self._halt("DRAWDOWN")
         return dd
+
+    def _drawdown_limit(self):
+        return D(self._state().get("drawdown_limit", str(self.config.max_drawdown)))
+
+    def _stale_symbols(self, at):
+        stale = set(self._state().get("stale_symbols", []))
+        for p in self.db.execute("SELECT symbol,plan FROM positions"):
+            plan = json.loads(p["plan"])
+            if (at - datetime.fromisoformat(plan["mark_at"])).total_seconds() > self.config.max_quote_age_seconds:
+                stale.add(p["symbol"])
+        return sorted(stale)
+
+    def _coherent(self, at, phase):
+        # Sequential same-instant calls cannot mix one symbol's close with another's open.
+        return all(datetime.fromisoformat(plan["mark_at"]) != at or plan.get("mark_phase", "CLOSE") == phase
+                   for plan in (json.loads(p[0]) for p in self.db.execute("SELECT plan FROM positions")))
 
     def reconcile(self):
         """Pure check; callers persist a halt before allowing any financial mutation."""
         problems = []
-        ledger = list(self.db.execute("SELECT * FROM ledger"))
+        ledger = list(self.db.execute("SELECT * FROM ledger ORDER BY id"))
         fills = list(self.db.execute("SELECT * FROM fills ORDER BY id"))
         if self._state()["cash"] != sum(row["delta_cents"] for row in ledger):
             problems.append("cash does not match ledger")
-        if D(self._state()["units"]) != sum((D(row["units_delta"]) for row in ledger), D(0)):
-            problems.append("units do not match cash flow journal")
+        try:
+            units, high = D(self._state()["units"]), D(self._state()["high_nav"])
+            if not units.is_finite() or units <= 0 or not high.is_finite() or high <= 0:
+                problems.append("invalid account units or high-water NAV")
+            if units != sum((D(row["units_delta"]) for row in ledger), D(0)):
+                problems.append("units do not match cash flow journal")
+        except (ValueError, ArithmeticError):
+            problems.append("invalid account units or flow journal")
         linked = {row["fill_id"]: row for row in ledger if row["fill_id"] is not None}
         for row in ledger:
             if row["kind"] not in ("INITIAL", "DEPOSIT", "BUY", "SELL"):
@@ -101,6 +131,27 @@ class Engine:
                 problems.append("cash flow must issue positive units")
         if sum(row["kind"] == "INITIAL" for row in ledger) != 1:
             problems.append("invalid initial cash flow")
+        for run in self.db.execute("SELECT * FROM runs"):
+            try:
+                frozen = json.loads(run["body"])
+                event = Event.model_validate(frozen["event"])
+                Config.model_validate(frozen["config"])
+                if (digest(frozen) != run["snapshot"] or event.id != run["event_id"] or
+                        event.strategy_version != run["strategy"] or frozen["cutoff"] != event.cutoff.isoformat()):
+                    problems.append("run snapshot identity mismatch")
+                if run["decided_at"] and datetime.fromisoformat(run["decided_at"]).utcoffset() is None:
+                    problems.append("invalid decision timestamp")
+            except (ValueError, TypeError, KeyError):
+                problems.append("invalid frozen run snapshot")
+        by_ledger_id = {row["id"]: row for row in ledger}
+        for dep in self.db.execute("SELECT * FROM deposits"):
+            try:
+                line, body = by_ledger_id[dep["ledger_id"]], json.loads(dep["body"])
+                if (line["kind"] != "DEPOSIT" or line["delta_cents"] != body["amount_cents"] or
+                        datetime.fromisoformat(line["at"]) != datetime.fromisoformat(body["at"])):
+                    problems.append("deposit identity does not match ledger")
+            except (ValueError, TypeError, KeyError):
+                problems.append("invalid deposit identity")
         expected_positions = {}
         for fill in fills:
             expected = (-fill["gross_cents"] - fill["fee_cents"] if fill["side"] == "BUY"
@@ -121,19 +172,32 @@ class Engine:
                   for p in self.db.execute("SELECT * FROM positions")}
         if expected_positions != actual:
             problems.append("positions do not match fills")
+        for p in self.db.execute("SELECT * FROM positions"):
+            try:
+                run = self._run(p["event_id"], p["strategy"])
+                frozen, plan = json.loads(run["body"]), json.loads(p["plan"])
+                event, config = Event.model_validate(frozen["event"]), Config.model_validate(frozen["config"])
+                buy = next(f for f in fills if f["side"] == "BUY" and f["event_id"] == p["event_id"] and f["strategy"] == p["strategy"])
+                if (digest(frozen) != run["snapshot"] or p["symbol"] != event.symbol or
+                        p["event_id"] != event.id or p["strategy"] != event.strategy_version or
+                        plan["event"] != frozen["event"] or plan["config"] != frozen["config"] or
+                        p["opened_at"] != buy["at"] or frozen["cutoff"] != event.cutoff.isoformat()):
+                    problems.append("position identity or frozen plan mismatch")
+                mark_at = datetime.fromisoformat(plan["mark_at"])
+                if (mark_at.utcoffset() is None or mark_at < datetime.fromisoformat(p["opened_at"]) or
+                        p["mark_cents"] < 0 or plan.get("mark_phase", "CLOSE") not in ("OPEN", "CLOSE")):
+                    problems.append("invalid position mark")
+            except (ValueError, TypeError, KeyError, StopIteration):
+                problems.append("invalid position identity or plan")
         return problems
 
-    def _health(self, at, threshold=None):
+    def _health(self, at, phase=None):
         problems = self.reconcile()
         if problems:
             self._halt("LEDGER_MISMATCH")
             return False
-        for p in self.db.execute("SELECT plan FROM positions"):
-            plan = json.loads(p[0])
-            mark_at = datetime.fromisoformat(plan["mark_at"])
-            if (at - mark_at).total_seconds() > self.config.max_quote_age_seconds:
-                self._halt("STALE_PRICE")
-        self._drawdown(threshold)
+        if not self._stale_symbols(at) and (phase is None or self._coherent(at, phase)):
+            self._drawdown()
         return True
 
     def begin_event(self, event: Event):
@@ -161,7 +225,7 @@ class Engine:
         return [seat for seat in range(1, 11) if not any(r["seat"] == seat and r["vote"] for r in rows)]
 
     def commit_vote(self, event_id, strategy, snapshot, seat, value):
-        if seat not in range(1, 11) or len(value) != 64 or any(c not in "0123456789abcdef" for c in value):
+        if type(seat) is not int or seat not in range(1, 11) or len(value) != 64 or any(c not in "0123456789abcdef" for c in value):
             raise ValueError("Invalid seat or SHA-256 commitment")
         with self.store.atomic():
             run = self._run(event_id, strategy)
@@ -238,7 +302,7 @@ class Engine:
                                          if sid in evidence and evidence[sid].verified and evidence[sid].independent}
                 if support & others and not independent_additions:
                     reasons.append("DUPLICATE_EVIDENCE")
-            self._health(self._now(), config.max_drawdown)
+            self._health(self._now())
             if self._state()["halt"]:
                 reasons.extend(self._state()["halt"])
             if event.risk_veto:
@@ -250,14 +314,16 @@ class Engine:
             else:
                 status = "APPROVED"
             self._decision(event_id, strategy, status, reasons)
+            self.db.execute("UPDATE runs SET decided_at=? WHERE event_id=? AND strategy=?",
+                            (self._now().isoformat(), event_id, strategy))
             return self._run_report(self._run(event_id, strategy))
 
     def run_once(self, event: Event, votes: list[Vote]):
+        if len({v.seat for v in votes}) != len(votes):
+            raise ValueError("Duplicate seat")
         started = self.begin_event(event)
         if started["status"] != "COLLECTING":
             return started
-        if len({v.seat for v in votes}) != len(votes):
-            raise ValueError("Duplicate seat")
         snapshot = started["snapshot"]
         # Nonces are deterministic test values, not production security secrets.
         for vote in votes:
@@ -273,6 +339,9 @@ class Engine:
         return self.finalize_event(event.id, event.strategy_version)
 
     def _decision(self, event_id, strategy, status, reasons):
+        previous = self._run(event_id, strategy)
+        if previous:
+            reasons = json.loads(previous["reasons"]) + list(reasons)
         self.db.execute("UPDATE runs SET status=?,reasons=? WHERE event_id=? AND strategy=?",
                         (status, canonical(list(dict.fromkeys(reasons))), event_id, strategy))
 
@@ -283,7 +352,9 @@ class Engine:
         risk_per_share = max(1, price_cents - stop_exit)
         existing_exposure = sum(p["shares"] * p["mark_cents"] for p in
                                 self.db.execute("SELECT * FROM positions WHERE symbol=?", (event.symbol,)))
-        cash_shares = (cash - fee) // price_cents
+        exit_reserve = sum(cents(Config.model_validate(json.loads(p[0])["config"]).fee, ROUND_CEILING)
+                           for p in self.db.execute("SELECT plan FROM positions"))
+        cash_shares = (cash - exit_reserve - 2 * fee) // price_cents
         concentration_shares = int(((D(equity) * config.position_fraction - existing_exposure - fee)
                                     / price_cents).to_integral_value(rounding=ROUND_FLOOR))
         risk_shares = int(((D(equity) * config.risk_fraction - 2 * fee) / risk_per_share)
@@ -303,12 +374,14 @@ class Engine:
         self.failpoint("after_ledger")
         state = self._state()
         state["cash"] += delta
-        if state["cash"] < 0:
+        if state["cash"] < 0 and side == "BUY":
             raise ValueError("Insufficient cash")
         self._save(state)
+        if state["cash"] < 0:
+            self._halt("FEE_DEFICIT")  # record the full exit and explicit fee liability, never strand a holding
         if side == "BUY":
             plan = {"event": event.model_dump(mode="json"), "config": config.model_dump(mode="json"),
-                    "mark_at": at.isoformat()}
+                    "mark_at": at.isoformat(), "mark_phase": "OPEN"}
             self.db.execute("INSERT INTO positions VALUES(?,?,?,?,?,?,?,?,?)",
                             (event.id, event.strategy_version, event.symbol, shares, price_cents,
                              gross + fee, price_cents, at.isoformat(), canonical(plan)))
@@ -317,43 +390,88 @@ class Engine:
         self.failpoint("after_position")
 
     def process_bar(self, bar: Bar):
+        return self.process_bars([bar])
+
+    def process_bars(self, bars: list[Bar]):
+        """Atomically value/execute one simultaneous quote batch, without hybrid marks."""
+        if not bars:
+            return
+        at = bars[0].at
+        if any(b.at != at for b in bars):
+            raise ValueError("Bar batch timestamps must match")
+        unique = {}
+        for bar in bars:
+            if bar.symbol in unique and unique[bar.symbol] != bar:
+                raise ValueError("Only one bar per symbol and timestamp is supported")
+            unique[bar.symbol] = bar
         with self.store.atomic():
-            previous = self.db.execute("SELECT body FROM bars WHERE id=?", (bar.id,)).fetchone()
-            if previous:
-                if previous[0] != canonical(bar):
-                    raise ValueError("Bar ID reused with changed data")
+            new = []
+            for bar in unique.values():
+                previous = self.db.execute("SELECT body FROM bars WHERE id=?", (bar.id,)).fetchone()
+                if previous:
+                    if previous[0] != canonical(bar):
+                        raise ValueError("Bar ID reused with changed data")
+                else:
+                    new.append(bar)
+            if not new:
                 return
-            self._advance(bar.at)
+            self._advance(at)
             if not self._health_before_bar():
                 return
-            if bar.stale or (self._now() - bar.at).total_seconds() > self.config.max_quote_age_seconds:
-                self._halt("STALE_PRICE")
+            fresh = {}
+            for bar in new:
                 self.db.execute("INSERT INTO bars VALUES(?,?)", (bar.id, canonical(bar)))
-                return
-            self.db.execute("INSERT INTO bars VALUES(?,?)", (bar.id, canonical(bar)))
+                state = self._state()
+                stale = set(state.get("stale_symbols", []))
+                if bar.stale or (self._now() - at).total_seconds() > self.config.max_quote_age_seconds:
+                    stale.add(bar.symbol)
+                else:
+                    stale.discard(bar.symbol)
+                    fresh[bar.symbol] = bar
+                state["stale_symbols"] = sorted(stale)
+                self._save(state)
+                if bar.symbol in stale:
+                    self._halt("STALE_PRICE")
             # Sizing can use the open, but never this bar's later close or
             # uncertain intrabar exit proceeds. Only gap stops release cash first.
-            for p in list(self.db.execute("SELECT * FROM positions WHERE symbol=? ORDER BY event_id,strategy", (bar.symbol,))):
+            opening = list(self.db.execute("SELECT * FROM positions ORDER BY event_id,strategy"))
+            for p in opening:
+                if p["symbol"] not in fresh:
+                    continue
+                bar = fresh[p["symbol"]]
+                self._mark(p, json.loads(p["plan"]), bar, price=bar.open)
+            for p in opening:
+                if p["symbol"] not in fresh:
+                    continue
+                bar = fresh[p["symbol"]]
                 plan = json.loads(p["plan"])
                 event, cfg = Event.model_validate(plan["event"]), Config.model_validate(plan["config"])
-                self._mark(p, plan, bar, price=bar.open)
                 if bar.open <= event.stop:
                     self._exit(p, event, cfg, bar, entry_bar=False)
-            self._health(bar.at)
+            self._health(at, phase="OPEN")
             entered = set()
             for run in list(self.db.execute("SELECT * FROM runs WHERE status='APPROVED' ORDER BY event_id,strategy")):
                 frozen = json.loads(run["body"])
                 event, cfg = Event.model_validate(frozen["event"]), Config.model_validate(frozen["config"])
-                if event.symbol != bar.symbol:
+                if event.symbol not in fresh:
                     continue
-                day = bar.at.astimezone(HK).date()
+                bar = fresh[event.symbol]
+                day = at.astimezone(HK).date()
                 if day > event.trading_day:
                     self._decision(event.id, event.strategy_version, "EXPIRED", ["DAY_ORDER_EXPIRED"])
                     continue
-                if day < event.trading_day or bar.at <= event.cutoff:
-                    raise ValueError("Execution bar must follow the frozen cutoff")
+                if run["decided_at"] is None:
+                    self._decision(event.id, event.strategy_version, "REVIEW", ["DECISION_TIME_UNKNOWN"])
+                    continue
+                decision_at = datetime.fromisoformat(run["decided_at"])
+                if day < event.trading_day or at <= max(event.cutoff, decision_at):
+                    raise ValueError("Execution bar must strictly follow cutoff and decision time")
                 if self._state()["halt"]:
                     self._decision(event.id, event.strategy_version, "REVIEW", self._state()["halt"])
+                    continue
+                if self._stale_symbols(at) or not self._coherent(at, "OPEN"):
+                    # An old quote is missing data, not proof that the next simultaneous
+                    # symbol's fresh bar is stale; keep the day order pending.
                     continue
                 if bar.low > event.limit:
                     continue
@@ -374,13 +492,21 @@ class Engine:
                 self.db.execute("UPDATE runs SET status='ENTERED',shares=? WHERE event_id=? AND strategy=?",
                                 (shares, event.id, event.strategy_version))
                 entered.add((event.id, event.strategy_version))
-                self._health(bar.at, cfg.max_drawdown)
-            for p in list(self.db.execute("SELECT * FROM positions WHERE symbol=? ORDER BY event_id,strategy", (bar.symbol,))):
+                self._health(at, phase="OPEN")
+            closing = list(self.db.execute("SELECT * FROM positions ORDER BY event_id,strategy"))
+            # Mark the complete batch before any close/exit evaluation. Check drawdown
+            # only after all exits; no mid-loop mixture of open and close equity.
+            for p in closing:
+                if p["symbol"] in fresh:
+                    self._mark(p, json.loads(p["plan"]), fresh[p["symbol"]])
+            for p in closing:
+                if p["symbol"] not in fresh:
+                    continue
+                bar = fresh[p["symbol"]]
                 plan = json.loads(p["plan"])
                 event, cfg = Event.model_validate(plan["event"]), Config.model_validate(plan["config"])
-                self._mark(p, plan, bar)
                 self._exit(p, event, cfg, bar, entry_bar=(event.id, event.strategy_version) in entered)
-                self._health(bar.at, cfg.max_drawdown)
+            self._health(at, phase="CLOSE")
             self.failpoint("before_commit")
 
     def _health_before_bar(self):
@@ -391,6 +517,7 @@ class Engine:
 
     def _mark(self, p, plan, bar, price=None):
         plan["mark_at"] = bar.at.isoformat()
+        plan["mark_phase"] = "CLOSE" if price is None else "OPEN"
         self.db.execute("UPDATE positions SET mark_cents=?,plan=? WHERE event_id=? AND strategy=?",
                         (cents(bar.close if price is None else price, ROUND_FLOOR), canonical(plan), p["event_id"], p["strategy"]))
 
@@ -425,16 +552,22 @@ class Engine:
                 if event.trading_day <= day:
                     self._decision(event.id, event.strategy_version, "EXPIRED", ["DAY_ORDER_EXPIRED"])
 
-    def deposit(self, amount: Decimal):
-        from .models import decimal_input
-        amount_cents = cents(decimal_input(amount))
-        if amount_cents <= 0:
-            raise ValueError("Deposit must be positive")
+    def deposit(self, amount: Decimal, *, deposit_id: str | None = None):
+        amount_cents = deposit_cents(amount)
+        if deposit_id is not None and (not isinstance(deposit_id, str) or not deposit_id):
+            raise ValueError("Deposit id must be a nonempty string")
+        body = canonical({"at": self._now().astimezone(timezone.utc).isoformat(), "amount_cents": amount_cents})
         with self.store.atomic():
+            if deposit_id is not None:
+                previous = self.db.execute("SELECT body FROM deposits WHERE id=?", (deposit_id,)).fetchone()
+                if previous:
+                    if previous[0] != body:
+                        raise ValueError("Deposit ID reused with changed data")
+                    return True
             self._advance(self._now())
             if not self._health(self._now()):
                 return False
-            if "STALE_PRICE" in self._state()["halt"]:
+            if self._stale_symbols(self._now()) or "STALE_PRICE" in self._state()["halt"]:
                 return False  # never price newly issued units from stale valuations
             state = self._state()
             nav = D(self._equity()) / D(state["units"])
@@ -444,8 +577,11 @@ class Engine:
             state["units"] = str(D(state["units"]) + new_units)
             state["cash"] += amount_cents
             self._save(state)
-            self.db.execute("INSERT INTO ledger(kind,delta_cents,at,units_delta) VALUES('DEPOSIT',?,?,?)",
-                            (amount_cents, self._now().isoformat(), str(new_units)))
+            cursor = self.db.execute("INSERT INTO ledger(kind,delta_cents,at,units_delta) VALUES('DEPOSIT',?,?,?)",
+                                     (amount_cents, self._now().isoformat(), str(new_units)))
+            if deposit_id is not None:
+                self.db.execute("INSERT INTO deposits VALUES(?,?,?)", (deposit_id, body, cursor.lastrowid))
+            self.failpoint("after_deposit")
             self._drawdown()
             return True
 
@@ -453,18 +589,26 @@ class Engine:
         votes = [json.loads(r[0]) for r in self.db.execute(
             "SELECT vote FROM seats WHERE event_id=? AND strategy=? AND vote IS NOT NULL ORDER BY seat",
             (row["event_id"], row["strategy"]))]
+        try:
+            config_version = json.loads(row["body"])["config"]["version"]
+        except (ValueError, TypeError, KeyError):
+            config_version = None
         return {"event_id": row["event_id"], "strategy_version": row["strategy"], "snapshot": row["snapshot"],
-                "config_version": json.loads(row["body"])["config"]["version"],
-                "status": row["status"], "reasons": json.loads(row["reasons"]), "shares": row["shares"],
+                "config_version": config_version,
+                "status": row["status"], "reasons": json.loads(row["reasons"]), "shares": row["shares"], "decided_at": row["decided_at"],
                 "buy_count": sum(v["choice"] == "BUY" for v in votes), "denominator": 10, "votes": votes}
 
     def report(self):
-        with self.store.atomic():
-            state = self._state()
-            if state["last_at"] and self._now() < datetime.fromisoformat(state["last_at"]):
-                raise ValueError("Report clock predates saved account state")
-            healthy = self._health(self._now())
+        with self.store.read():
+            return self._report_snapshot()
+
+    def _report_snapshot(self):
         state = self._state()
+        if state["last_at"] and self._now() < datetime.fromisoformat(state["last_at"]):
+            raise ValueError("Report clock predates saved account state")
+        errors = self.reconcile()
+        healthy = not errors
+        stale = self._stale_symbols(self._now()) if healthy else []
         positions = [dict(p) for p in self.db.execute("SELECT * FROM positions ORDER BY event_id,strategy")]
         fills = [dict(f) for f in self.db.execute("SELECT * FROM fills ORDER BY id")]
         realized = 0
@@ -473,15 +617,29 @@ class Engine:
             if buy is not None:
                 realized += sell["gross_cents"] - sell["fee_cents"] - buy["gross_cents"] - buy["fee_cents"]
         equity = self._equity()
-        nav = D(equity) / D(state["units"])
+        try:
+            nav = D(equity) / D(state["units"])
+            dd = max(D(0), 1 - nav / D(state["high_nav"]))
+        except (ValueError, ArithmeticError):
+            nav, dd = None, None
+        observations = []
+        if errors:
+            observations.append("LEDGER_MISMATCH")
+        if stale:
+            observations.append("STALE_PRICE")
+        if healthy and not stale and dd is not None and dd >= self._drawdown_limit():
+            observations.append("DRAWDOWN")
         return {"offline_simulation": True, "accounting_trusted": healthy,
                 "cash": str(dollars(state["cash"])), "equity": str(dollars(equity)),
                 "realized_pnl": str(dollars(realized)),
                 "unrealized_pnl": str(dollars(sum(p["shares"] * p["mark_cents"] - p["cost_cents"] for p in positions))),
                 "fees": str(dollars(sum(f["fee_cents"] for f in fills))),
-                "drawdown": str(max(D(0), 1 - nav / D(state["high_nav"]))),
-                "max_drawdown": state["max_drawdown"], "unit_nav": str(nav / 100),
-                "halt_reasons": state["halt"], "reconciliation_errors": self.reconcile(),
-                "valuation": "STALE" if "STALE_PRICE" in state["halt"] else "LAST_SUPPLIED_CLOSE",
+                "drawdown": str(dd) if dd is not None else None,
+                "drawdown_limit": str(self._drawdown_limit()),
+                "max_drawdown": state["max_drawdown"], "unit_nav": str(nav / 100) if nav is not None else None,
+                "halt_reasons": list(dict.fromkeys(state["halt"] + observations)),
+                "persisted_halt_reasons": state["halt"], "observation_reasons": observations,
+                "stale_symbols": stale, "reconciliation_errors": errors,
+                "valuation": "UNTRUSTED" if errors else ("STALE" if stale else "LAST_SUPPLIED_CLOSE"),
                 "positions": positions, "fills": fills,
                 "events": [self._run_report(r) for r in self.db.execute("SELECT * FROM runs ORDER BY event_id,strategy")]}

@@ -2,7 +2,7 @@
 
 This is separate from bounded-html-v2 so frozen section-parser replay is stable.
 Only unstyled text or an audited inline CSS subset can supply evidence. Layout
-containers using positioning, clipping, dimensions or unknown CSS are excluded
+containers using positioning, clipping or unknown CSS are excluded
 with their descendants. Stylesheets and external styles are rejected globally.
 """
 import hashlib
@@ -13,7 +13,7 @@ import subprocess
 import sys
 from html.parser import HTMLParser
 
-VERSION = 'visible-excerpts-v1'
+VERSION = 'visible-excerpts-v2'
 MAX_BYTES = 4_000_000
 MAX_NODES = 150_000
 MAX_DEPTH = 128
@@ -70,9 +70,18 @@ class Visible(HTMLParser):
         a = dict(attrs)
         if tag in {'style', 'link'} or 'class' in a:
             raise ValueError('Unsupported stylesheet/class')
+        # Initial native HTML state, before any scripts/user interaction. Closed
+        # details is deliberately excluded wholesale, including its otherwise
+        # visible first summary: this parser does not emulate summary selection.
+        # Named details groups can close another open member during tree build;
+        # exclude all named groups rather than guessing which member wins.
+        native_hidden = ('popover' in a or
+                         (tag == 'dialog' and 'open' not in a) or
+                         (tag == 'details' and ('open' not in a or 'name' in a)) or
+                         tag == 'summary')
         excluded = (any(x[1] for x in self.stack) or tag in {'head','script','template','noscript','ix:hidden','ix:header',
                                                                          'svg','math','canvas','object','iframe','textarea','select'}
-                    or 'hidden' in a or any(k in a for k in ('bgcolor','color','text'))
+                    or native_hidden or 'hidden' in a or any(k in a for k in ('bgcolor','color','text'))
                     or not safe_style(a.get('style') or ''))
         if tag not in VOID:
             self.stack.append((tag, excluded))

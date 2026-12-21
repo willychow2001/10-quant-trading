@@ -108,12 +108,13 @@ Every execution batch wraps its fills, cash ledger, position mutations, order st
 Actual verification on 2026-12-16: **135 pytest cases passed**, with socket connections, DNS and UDP sends blocked by an autouse fixture. Coverage includes 7 vs 8 votes, fixed denominator and ordinary skeptic, veto/missing/timeout/data verification, exact duplicate support and independent additions, cutoff/lookahead/offsets, commit/reveal protection and restart, cash/risk/concentration sizing, zero shares, limit fills and expiration, costs/P&L, gap and simultaneous stop/target, retained entry ambiguity, no same-bar future-close/exit-cash reuse, holding period, stale and drawdown halts, replayed deposits and unit reconciliation, complete-stream preflight, instrument/plan corruption refusal, buy/exit/deposit transaction failpoints, immutable account drawdown thresholds, read-only consistent reports under a concurrent writer, simultaneous multi-symbol valuation, penny/legacy-deficit exits, durable symbol/UTC-instant uniqueness and legacy conflict handling, changed-snapshot/config double-entry prevention, deterministic replay/restart and CLI round trips. Run `python -m pytest -q` to obtain current results.
 
 Limitations: no exchange session/holiday calendar (HK dates are simulation partitions), corporate actions, dividends, shorting, FX, fractional shares, volume/queue modeling, partial fills, intrabar path reconstruction, taxes, real evidence verification or performance claims. Drawdown observes supplied fresh opens/closes and actual fills; no unsupplied intrabar account values are invented. Stop gap losses can exceed the budget. Fixed fees/slippage and synthetic prices are assumptions, not calibrated brokerage costs. No live verification, services, real trades or deployment were performed.
-# Manual SEC sample collection (offline implementation, not live verified)
+# Manual SEC sample collection and offline derivation
 
 The one-shot collector is described in [docs/SEC-COLLECTOR.md](docs/SEC-COLLECTOR.md).
-It is separate from the M1 ledger and the M2 model runner. This change has only
-been exercised with injected offline HTTP responses; no SEC collection has run.
-Independent review corrections harden irrelevant-form filtering, index time checks,
-atomic cache recovery, redirect validation and frozen replay invariants. Live execution
-remains blocked until Gemini 4 Neon reviews the correction commit. Missing local
-timezone data and unsupported real 10-K HTML remain honest nonpassing outcomes.
+It is separate from the M1 ledger and the M2 model runner. One earlier authorized
+SEC collection is saved locally with historical result NOT_PASSED. Subsequent
+offline derivation reuses those frozen bytes and existing IANA data, with bounded
+static-source excerpts for four 10-Ks; Nokia 20-F remains unsupported. This does
+not represent a new online collection, complete Item parsing, historical PIT or
+browser visibility after scripts run. See the versioned reports under `testing`;
+the native HTML hiding correction still requires independent review.

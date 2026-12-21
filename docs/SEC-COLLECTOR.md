@@ -147,3 +147,12 @@ acceptance, and records character/byte/hash source excerpts for 10-K only.
 historical PIT, new online collection success or dynamic browser visibility.
 The original `download --replay` semantics and HTTP restrictions are unchanged.
 See [derivation evidence and CSS/resource policy](../testing/sec-offline-derivation-v1-20261221/REPORT.md).
+
+`visible-excerpts-v2` also excludes initial native hidden states: closed dialog,
+all popover subtrees, closed details, and named details groups. Only unnamed
+open details bodies and open dialog bodies are supported. Boolean `open` is
+presence-based, including `open="false"`. Summary subtrees are always excluded
+conservatively, including the first summary that a browser may show in closed
+details. Nested open elements cannot undo an excluded ancestor. No user
+interaction, details group arbitration or dynamic visibility is inferred.
+See [native hiding correction evidence](../testing/sec-offline-native-v2-20261221/REPORT.md).

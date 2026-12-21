@@ -67,3 +67,51 @@ def test_caps_and_deadline():
 def test_output_cap_and_styles():
     raw = ('<html><body>'+f'<p style="color:#000000;font-size:9pt">{TEXT}</p>'*40+'</body></html>').encode()
     assert len(parse_visible(raw)) == 32
+
+
+@pytest.mark.parametrize('body', [
+    '<details><summary>Title</summary><p>{text}</p></details>',
+    '<dialog><p>{text}</p></dialog>',
+    '<div popover><p>{text}</p></div>',
+])
+def test_native_initial_hidden_reproduction(body):
+    assert parse_visible(('<html><body>'+body.format(text=TEXT)+'</body></html>').encode()) == []
+
+
+@pytest.mark.parametrize('wrapper', [
+    '<details open>{}</details>', '<details open="false">{}</details>',
+    '<dialog open>{}</dialog>', '<dialog open="false">{}</dialog>',
+    '<details open><dialog open>{}</dialog></details>',
+])
+def test_native_open_positive_exact_spans(wrapper):
+    source = '<html><body>前文'+wrapper.format('<p>'+TEXT+'</p>')+'</body></html>'
+    span, = parse_visible(source.encode())
+    assert source[span['start']:span['end']] == TEXT
+    byte_start = len(source[:span['start']].encode())
+    byte_end = len(source[:span['end']].encode())
+    assert source.encode()[byte_start:byte_end] == TEXT.encode()
+    assert hashlib.sha256(source.encode()[byte_start:byte_end]).hexdigest() == span['sha256']
+
+
+@pytest.mark.parametrize('wrapper', [
+    '<details><summary>{}</summary></details>',
+    '<details open><summary>{}</summary></details>',
+    '<summary>{}</summary>',
+    '<details open name="g">{}</details>',
+    '<details><details open>{}</details></details>',
+    '<details><summary><details open>{}</details></summary></details>',
+    '<details open><details>{}</details></details>',
+    '<dialog><dialog open>{}</dialog></dialog>',
+    '<dialog open><details>{}</details></dialog>',
+    '<div popover="manual"><dialog open>{}</dialog></div>',
+    '<details open popover="auto">{}</details>',
+    '<dialog open popover="invalid">{}</dialog>',
+    '<details open hidden>{}</details>',
+    '<details open style="display:none">{}</details>',
+    '<details open><div popover="">{}</div></details>',
+])
+def test_native_nested_exclusion_and_sibling_restoration(wrapper):
+    source = '<html><body>'+wrapper.format('<div><p>'+TEXT+'</p></div>')+'<p>'+TEXT+'</p></body></html>'
+    span, = parse_visible(source.encode())
+    assert span['start'] == source.rindex(TEXT)
+    assert source[span['start']:span['end']] == span['text'] == TEXT

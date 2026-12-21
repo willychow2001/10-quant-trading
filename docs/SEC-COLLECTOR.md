@@ -127,3 +127,23 @@ Offline regression command (socket connections are forbidden by the test suite):
 ```powershell
 .venv/Scripts/python -m pytest -q
 ```
+
+## Versioned offline excerpt derivation
+
+For saved runs rejected by the original narrow section parser, a separate
+static-source excerpt path preserves the historical manifest and its parser:
+
+```powershell
+# Point only to an existing trusted offline IANA zoneinfo directory.
+$env:PYTHONTZPATH='C:/Users/VisMed/miniconda3/pkgs/tzdata-2025b-h04d1e81_0/share/zoneinfo'
+.venv/Scripts/python -m tenseat.research.derive .sec-local/run-20261221T083215346603.json .sec-local/derivations/review-copy-v1.json
+```
+
+The output must not already exist. Missing IANA data leaves time unverified;
+there is no fixed-offset fallback or automatic installation. The CLI blocks
+sockets, checks frozen source hashes and submissions bindings, recomputes index
+acceptance, and records character/byte/hash source excerpts for 10-K only.
+20-F remains unsupported. Excerpts do not claim complete Item sections,
+historical PIT, new online collection success or dynamic browser visibility.
+The original `download --replay` semantics and HTTP restrictions are unchanged.
+See [derivation evidence and CSS/resource policy](../testing/sec-offline-derivation-v1-20261221/REPORT.md).

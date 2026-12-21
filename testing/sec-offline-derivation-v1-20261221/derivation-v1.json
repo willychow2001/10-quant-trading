@@ -1,0 +1,316 @@
+{
+  "version": "offline-derivation-v1",
+  "historical_PIT": false,
+  "online_success": false,
+  "historical_manifest_sha256": "25a9dfa364eb51ad1ea10105afdf02c38f429c9e62d22e41f7ee7a93e6adeb11",
+  "historical_replay": {
+    "status": "REPLAY_CONSISTENT",
+    "files": 6,
+    "collection_status": "NOT_PASSED",
+    "historical_PIT": false
+  },
+  "historical_status": "NOT_PASSED",
+  "timezone_files": [
+    {
+      "path": "C:\\Users\\VisMed\\miniconda3\\pkgs\\tzdata-2025b-h04d1e81_0\\share\\zoneinfo\\America\\New_York",
+      "sha256": "d7f2206b3a45989fc9ad63d558922532fa7352280d5f87176bf1db79cb1d1fa9"
+    }
+  ],
+  "input_inventory": {
+    "run-20261221T083215346603.json": "25a9dfa364eb51ad1ea10105afdf02c38f429c9e62d22e41f7ee7a93e6adeb11",
+    "offline-summary.json": "a8faa723a874f2c4926638e0b2c64fb000f07b58178578fc3d8f501b40685c1b",
+    "verification-zh.md": "f4032b619919c87fa5eafc6b3e220c8ab95cbbf1282624e678f44457bf662e02",
+    "cache\\01fc6e40714179f4f272065965c04bd6386b791cff5e78548bcb497c26569023.json": "a0a0f48e96d0eb8f0c03b7bb96444f689db8e3e2ee2aaa0739bd05a60726fb09",
+    "cache\\01fc6e40714179f4f272065965c04bd6386b791cff5e78548bcb497c26569023.raw": "b21e40d63c97dd086bfeb95326e572d46e5674ea7fdb2799a9c1357aa0e8b532",
+    "cache\\06b8f99f1e4b6634fbbcc09e73de6b710ac397b0f69ee71376e3b3015ac1ba6d.json": "26983710595809859440f78d8e3f7828702dfeed8c0310c954b07652667816c3",
+    "cache\\06b8f99f1e4b6634fbbcc09e73de6b710ac397b0f69ee71376e3b3015ac1ba6d.raw": "fa35213e45ce580f7a119c6387dae83a84de5128491df93d9466c3d5a314c9bd",
+    "cache\\498d1ea5eed243e0876fc0622993b7b4480a89b9654eae59f2a9b7f8dcf8e87c.json": "b41327e053e917d2e44a6f4991ba863b649e8aec3688ad772001f4ce14e5fcab",
+    "cache\\498d1ea5eed243e0876fc0622993b7b4480a89b9654eae59f2a9b7f8dcf8e87c.raw": "ef0c453c22b093b052351e5228725202db95a3e7e4dbb792b5e19c9b09ecf0b2",
+    "cache\\58614811a639dc08fd39fcf3cc99d3654865d71afb5e491acee329efe4d791af.json": "8bffc9f90e2b7839484c5e3bf0774a7eb9d7807c3083820c56f40b760febcbef",
+    "cache\\58614811a639dc08fd39fcf3cc99d3654865d71afb5e491acee329efe4d791af.raw": "25737c80bbe35aec7de97c36269bb55a7e689bcd0d16bcd266a0d9b662e35d25",
+    "cache\\63b44faf5f2ed6f5c00087da89ced7e6b9023d7ceb5de1936f79bb6fe2f137df.json": "f89a4db8ff266c781cc6bb8d2636ab710576409e966eb52872cd69cca8550345",
+    "cache\\63b44faf5f2ed6f5c00087da89ced7e6b9023d7ceb5de1936f79bb6fe2f137df.raw": "94943dff8d4d51811c96d6d2b57430a0acc34f5035d7719767e71b78b2d2b444",
+    "cache\\6c1fb5108d6f22c459d2814c4debfa8f386efbf9f67335d1317d5f75040a1b03.json": "dda02b3b7f3505ac49075a1ed724f6b108486ef9d1164b067c312e8590cd1bd2",
+    "cache\\6c1fb5108d6f22c459d2814c4debfa8f386efbf9f67335d1317d5f75040a1b03.raw": "90b299ddd016f1c56e6fdee2a117cba3d615ff7a06fc6498e91b9385094f0d41",
+    "cache\\76993e28b3ba80bdc05bcb0f24d4e5377efd31a963b29887eb2e7749f9f40ff0.json": "018414390f61c987a7f4298ad8dc43a3226daeb00adaedaa24c234c4977567fa",
+    "cache\\76993e28b3ba80bdc05bcb0f24d4e5377efd31a963b29887eb2e7749f9f40ff0.raw": "526798ef8e71fe8370ca9279d158ce66f9a6302abd02a6b1165703e735775827",
+    "cache\\91bdab619e8f37da2f6228a28087881467b65241fa1febd5256d95294d4ccada.json": "c0baff1aaa707fe13414b5fbe5718971e3b2c0a3b3653f120c36dd14333e41dc",
+    "cache\\91bdab619e8f37da2f6228a28087881467b65241fa1febd5256d95294d4ccada.raw": "b7cc005b52e4d6955b75f8141117e103fd8dc0bb608ea396e86cf605f0daa5ea",
+    "cache\\9a1590d0917107a7b31cc7b82b144987885c7c2fac68bc1d8c58fc81a10e3731.json": "c0b2fd61946ee4e8c2d0d6aa18f0a427df62cd8fe46fcdc2806f1f44cf82b236",
+    "cache\\9a1590d0917107a7b31cc7b82b144987885c7c2fac68bc1d8c58fc81a10e3731.raw": "366a9dfe3584bb3adf821ceaaba4950901427e15eeab9d979da5d6ba0b806d23",
+    "cache\\9f503ce3f85c2e2000f3618be6827540f1614db801251e167f42b718d545c21d.json": "7e21fcec09387633fa57d86bc4995262a6c9a3071526f5d828e965b7b1ee32a4",
+    "cache\\9f503ce3f85c2e2000f3618be6827540f1614db801251e167f42b718d545c21d.raw": "c2db438e79ac0e6e4e77232714f7957c0f44b77e4c15d8bdc61922cef5cc6b73",
+    "cache\\a53d41094f6fb222a0d3bc9cf1c63a62a95dc3c45f5aab1f042b67b0c6c6b368.json": "af7b450e9a1ac18abd7cbece3c43ae2f01feaf79a88919aca61679af5e139126",
+    "cache\\a53d41094f6fb222a0d3bc9cf1c63a62a95dc3c45f5aab1f042b67b0c6c6b368.raw": "9966ab3cd630028809d2daf7e204344c1fafac35ab934faa7d64b6c40def07a8",
+    "cache\\adf9ae904a9c87235df6326d1dd3bd650955f8e964f9c48f98ab6d36fecd1caf.json": "4e78b271307301bffcb4025a7795a0a3adcbb7c820ee650a8b2543bc6c695c35",
+    "cache\\adf9ae904a9c87235df6326d1dd3bd650955f8e964f9c48f98ab6d36fecd1caf.raw": "13a0550a816111be4dd7754fd781b69c2cb24ef20ca3dd241fe9d467725be742",
+    "cache\\aede1b2531a3df26af20c761a4437dbf312e9bbfc0f3ad6eb28bc92324816472.json": "883f29cfed59eec7f06387d76cf49fe99d8418725304ccd7f4d1151c5c35e4e0",
+    "cache\\aede1b2531a3df26af20c761a4437dbf312e9bbfc0f3ad6eb28bc92324816472.raw": "082c6dd17b6fa93c80ff7918ac2cdb18f9a3138746f1922cd8957b61344873d4",
+    "cache\\cb2b161d2218f801e15e17ed4d42866c26ceb7e4c36fc77d7a033446c8586aee.json": "ebdfdbdc1e4db3152bc19ff408d8eda7ae4935b6fb5b801171352a9643cc0ac8",
+    "cache\\cb2b161d2218f801e15e17ed4d42866c26ceb7e4c36fc77d7a033446c8586aee.raw": "c6551d330c496dd5e50d123ba325bcf3dcea4a289622470e92fcf346b400e99d",
+    "cache\\eee208e6aa24d7ee83dcdde72df84529bc46bd7d2782061530fec08ad91a075d.json": "0569eb494091350e779cf38408b47957357f7388252de11e1be023318a845174",
+    "cache\\eee208e6aa24d7ee83dcdde72df84529bc46bd7d2782061530fec08ad91a075d.raw": "b7dcce6f7a8bd870d56fb57bcb9db65f029a10119ba9395a7b5bb3f8b4e8cd9c"
+  },
+  "status": "DERIVED_EXCERPTS_ONLY",
+  "files": [
+    {
+      "company": "Apple",
+      "form": "10-K",
+      "reportDate": "2026-09-26",
+      "accessionNumber": "0000320193-26-000026",
+      "before_time": "TIME_UNVERIFIED",
+      "before_parse": "NOT_PASSED",
+      "time_status": "CROSSCHECKED_ACCEPTANCE",
+      "accepted_utc": "2026-11-03T13:05:15.000Z",
+      "sources": {
+        "source": {
+          "final_url": "https://www.sec.gov/Archives/edgar/data/320193/000032019326000026/aapl-20260926.htm",
+          "hash": "25737c80bbe35aec7de97c36269bb55a7e689bcd0d16bcd266a0d9b662e35d25",
+          "retrieved_at": "2026-12-21T08:32:46.003783+00:00",
+          "source": "https://www.sec.gov/Archives/edgar/data/320193/000032019326000026/aapl-20260926.htm",
+          "status": 200
+        },
+        "index_source": {
+          "final_url": "https://www.sec.gov/Archives/edgar/data/320193/000032019326000026/0000320193-26-000026-index.html",
+          "hash": "ef0c453c22b093b052351e5228725202db95a3e7e4dbb792b5e19c9b09ecf0b2",
+          "retrieved_at": "2026-12-21T08:33:15.690977+00:00",
+          "source": "https://www.sec.gov/Archives/edgar/data/320193/000032019326000026/0000320193-26-000026-index.html",
+          "status": 200
+        },
+        "submissions_source": {
+          "final_url": "https://data.sec.gov/submissions/CIK0000320193.json",
+          "hash": "b7cc005b52e4d6955b75f8141117e103fd8dc0bb608ea396e86cf605f0daa5ea",
+          "retrieved_at": "2026-12-21T08:32:16.243057+00:00",
+          "source": "https://data.sec.gov/submissions/CIK0000320193.json",
+          "status": 200
+        }
+      },
+      "parser": "visible-excerpts-v1",
+      "evidence": [
+        {
+          "start": 120225,
+          "end": 120575,
+          "text": ". Solely for purposes of this disclosure, shares of common stock held by executive officers and directors of the Registrant as of such date have been excluded because such persons may be deemed to be affiliates. This determination of executive officers and directors as affiliates is not necessarily a conclusive determination for any other purposes.",
+          "sha256": "87747fee4deafb0960652738828c9c991c0c0a792b4383da89f12dbc0ce43c58",
+          "byte_start": 120225,
+          "byte_end": 120575
+        }
+      ],
+      "parse_status": "VISIBLE_EXCERPTS",
+      "full_derivation_evidence_count": 32
+    },
+    {
+      "company": "Apple",
+      "form": "10-K",
+      "reportDate": "2025-09-27",
+      "accessionNumber": "0000320193-25-000079",
+      "before_time": "TIME_UNVERIFIED",
+      "before_parse": "NOT_PASSED",
+      "time_status": "CROSSCHECKED_ACCEPTANCE",
+      "accepted_utc": "2025-10-31T10:01:26.000Z",
+      "sources": {
+        "source": {
+          "final_url": "https://www.sec.gov/Archives/edgar/data/320193/000032019325000079/aapl-20250927.htm",
+          "hash": "366a9dfe3584bb3adf821ceaaba4950901427e15eeab9d979da5d6ba0b806d23",
+          "retrieved_at": "2026-12-21T08:33:45.873049+00:00",
+          "source": "https://www.sec.gov/Archives/edgar/data/320193/000032019325000079/aapl-20250927.htm",
+          "status": 200
+        },
+        "index_source": {
+          "final_url": "https://www.sec.gov/Archives/edgar/data/320193/000032019325000079/0000320193-25-000079-index.html",
+          "hash": "94943dff8d4d51811c96d6d2b57430a0acc34f5035d7719767e71b78b2d2b444",
+          "retrieved_at": "2026-12-21T08:34:15.686546+00:00",
+          "source": "https://www.sec.gov/Archives/edgar/data/320193/000032019325000079/0000320193-25-000079-index.html",
+          "status": 200
+        },
+        "submissions_source": {
+          "final_url": "https://data.sec.gov/submissions/CIK0000320193.json",
+          "hash": "b7cc005b52e4d6955b75f8141117e103fd8dc0bb608ea396e86cf605f0daa5ea",
+          "retrieved_at": "2026-12-21T08:32:16.243057+00:00",
+          "source": "https://data.sec.gov/submissions/CIK0000320193.json",
+          "status": 200
+        }
+      },
+      "parser": "visible-excerpts-v1",
+      "evidence": [
+        {
+          "start": 121056,
+          "end": 121406,
+          "text": ". Solely for purposes of this disclosure, shares of common stock held by executive officers and directors of the Registrant as of such date have been excluded because such persons may be deemed to be affiliates. This determination of executive officers and directors as affiliates is not necessarily a conclusive determination for any other purposes.",
+          "sha256": "87747fee4deafb0960652738828c9c991c0c0a792b4383da89f12dbc0ce43c58",
+          "byte_start": 121056,
+          "byte_end": 121406
+        }
+      ],
+      "parse_status": "VISIBLE_EXCERPTS",
+      "full_derivation_evidence_count": 32
+    },
+    {
+      "company": "Bloom Energy",
+      "form": "10-K",
+      "reportDate": "2025-12-31",
+      "accessionNumber": "0001628280-26-006516",
+      "before_time": "TIME_UNVERIFIED",
+      "before_parse": "NOT_PASSED",
+      "time_status": "CROSSCHECKED_ACCEPTANCE",
+      "accepted_utc": "2026-02-09T22:16:15.000Z",
+      "sources": {
+        "source": {
+          "final_url": "https://www.sec.gov/Archives/edgar/data/1664703/000162828026006516/be-20251231.htm",
+          "hash": "c6551d330c496dd5e50d123ba325bcf3dcea4a289622470e92fcf346b400e99d",
+          "retrieved_at": "2026-12-21T08:35:16.020267+00:00",
+          "source": "https://www.sec.gov/Archives/edgar/data/1664703/000162828026006516/be-20251231.htm",
+          "status": 200
+        },
+        "index_source": {
+          "final_url": "https://www.sec.gov/Archives/edgar/data/1664703/000162828026006516/0001628280-26-006516-index.html",
+          "hash": "90b299ddd016f1c56e6fdee2a117cba3d615ff7a06fc6498e91b9385094f0d41",
+          "retrieved_at": "2026-12-21T08:35:46.245931+00:00",
+          "source": "https://www.sec.gov/Archives/edgar/data/1664703/000162828026006516/0001628280-26-006516-index.html",
+          "status": 200
+        },
+        "submissions_source": {
+          "final_url": "https://data.sec.gov/submissions/CIK0001664703.json",
+          "hash": "c2db438e79ac0e6e4e77232714f7957c0f44b77e4c15d8bdc61922cef5cc6b73",
+          "retrieved_at": "2026-12-21T08:34:45.947118+00:00",
+          "source": "https://data.sec.gov/submissions/CIK0001664703.json",
+          "status": 200
+        }
+      },
+      "parser": "visible-excerpts-v1",
+      "evidence": [
+        {
+          "start": 374743,
+          "end": 376142,
+          "text": "You should not rely upon forward-looking statements as predictions of future events. We have based the forward-looking statements contained in this Annual Report on Form 10-K primarily on our current expectations and projections about future events and trends that we believe may affect our business, financial condition, operating results and prospects. The outcome of the events described in these forward-looking statements is subject to risks, uncertainties and other factors including those discussed in Part I, Item 1A, Risk Factors and elsewhere in this Annual Report on Form 10-K. as well as those described from time to time in our future reports filed with the Securities and Exchange Commission. Moreover, we operate in a very competitive and rapidly changing environment. New risks and uncertainties emerge from time to time, and it is not possible for us to predict all risks and uncertainties or the extent to which any factor or combination of factors may cause actual results to differ materially from those contained in any forward-looking statements we may make in this Annual Report on Form 10-K. We cannot assure you that the results, events and circumstances reflected in the forward-looking statements will be achieved or occur. Actual results, events or circumstances could differ materially and adversely from those described or anticipated in the forward-looking statements.",
+          "sha256": "5eff6f9376e4cd5b5121f15fd960b8a57d737583396ba73ec3676d1d368ad15c",
+          "byte_start": 374743,
+          "byte_end": 376142
+        }
+      ],
+      "parse_status": "VISIBLE_EXCERPTS",
+      "full_derivation_evidence_count": 32
+    },
+    {
+      "company": "Bloom Energy",
+      "form": "10-K",
+      "reportDate": "2024-12-31",
+      "accessionNumber": "0001628280-25-008747",
+      "before_time": "TIME_UNVERIFIED",
+      "before_parse": "NOT_PASSED",
+      "time_status": "CROSSCHECKED_ACCEPTANCE",
+      "accepted_utc": "2025-02-27T22:14:33.000Z",
+      "sources": {
+        "source": {
+          "final_url": "https://www.sec.gov/Archives/edgar/data/1664703/000162828025008747/be-20241231.htm",
+          "hash": "fa35213e45ce580f7a119c6387dae83a84de5128491df93d9466c3d5a314c9bd",
+          "retrieved_at": "2026-12-21T08:36:16.563554+00:00",
+          "source": "https://www.sec.gov/Archives/edgar/data/1664703/000162828025008747/be-20241231.htm",
+          "status": 200
+        },
+        "index_source": {
+          "final_url": "https://www.sec.gov/Archives/edgar/data/1664703/000162828025008747/0001628280-25-008747-index.html",
+          "hash": "526798ef8e71fe8370ca9279d158ce66f9a6302abd02a6b1165703e735775827",
+          "retrieved_at": "2026-12-21T08:36:45.796198+00:00",
+          "source": "https://www.sec.gov/Archives/edgar/data/1664703/000162828025008747/0001628280-25-008747-index.html",
+          "status": 200
+        },
+        "submissions_source": {
+          "final_url": "https://data.sec.gov/submissions/CIK0001664703.json",
+          "hash": "c2db438e79ac0e6e4e77232714f7957c0f44b77e4c15d8bdc61922cef5cc6b73",
+          "retrieved_at": "2026-12-21T08:34:45.947118+00:00",
+          "source": "https://data.sec.gov/submissions/CIK0001664703.json",
+          "status": 200
+        }
+      },
+      "parser": "visible-excerpts-v1",
+      "evidence": [
+        {
+          "start": 350305,
+          "end": 351790,
+          "text": "s plans and objectives for future operations; our ability to comply with debt covenants or cure defaults, if any; our ability to repay our debt obligations as they come due; trends in average selling prices; the success of our customer financing arrangements and ability to secure financiers; capital expenditures; warranty matters; outcomes of litigation; our exposure to foreign exchange, interest and credit risk; general business and economic conditions in our markets; industry trends; the impact of changes in government incentives; risks related to cybersecurity breaches, privacy and data security; the likelihood of any impairment of project assets, long-lived assets and investments; trends in revenue, cost of revenue and gross profit (loss); trends in operating expenses including research and development expense, sales and marketing expense and general and administrative expense and expectations regarding these expenses as a percentage of revenue; future deployment of our Bloom Energy Server systems, Bloom Electrolyzers, and other solutions; our ability to expand our business, including our ability to secure large data center customers; our ability to increase efficiency of our products; our ability to market our products successfully in connection with the global energy transition and shifting attitudes around climate change; our business strategy and plans and our objectives for future operations; and the impact of recently adopted accounting pronouncements",
+          "sha256": "7d9c4a5516026b4b90aae61d5b48ab7e3806a9262addef1ae3febd6f3380229f",
+          "byte_start": 350305,
+          "byte_end": 351790
+        }
+      ],
+      "parse_status": "VISIBLE_EXCERPTS",
+      "full_derivation_evidence_count": 32
+    },
+    {
+      "company": "Nokia",
+      "form": "20-F",
+      "reportDate": "2025-12-31",
+      "accessionNumber": "0001628280-26-015034",
+      "before_time": "TIME_UNVERIFIED",
+      "before_parse": "UNSUPPORTED",
+      "time_status": "CROSSCHECKED_ACCEPTANCE",
+      "accepted_utc": "2026-03-05T15:19:13.000Z",
+      "sources": {
+        "source": {
+          "final_url": "https://www.sec.gov/Archives/edgar/data/924613/000162828026015034/nok-20251231.htm",
+          "hash": "b7dcce6f7a8bd870d56fb57bcb9db65f029a10119ba9395a7b5bb3f8b4e8cd9c",
+          "retrieved_at": "2026-12-21T08:37:47.133762+00:00",
+          "source": "https://www.sec.gov/Archives/edgar/data/924613/000162828026015034/nok-20251231.htm",
+          "status": 200
+        },
+        "index_source": {
+          "final_url": "https://www.sec.gov/Archives/edgar/data/924613/000162828026015034/0001628280-26-015034-index.html",
+          "hash": "9966ab3cd630028809d2daf7e204344c1fafac35ab934faa7d64b6c40def07a8",
+          "retrieved_at": "2026-12-21T08:38:16.066495+00:00",
+          "source": "https://www.sec.gov/Archives/edgar/data/924613/000162828026015034/0001628280-26-015034-index.html",
+          "status": 200
+        },
+        "submissions_source": {
+          "final_url": "https://data.sec.gov/submissions/CIK0000924613.json",
+          "hash": "082c6dd17b6fa93c80ff7918ac2cdb18f9a3138746f1922cd8957b61344873d4",
+          "retrieved_at": "2026-12-21T08:37:16.557584+00:00",
+          "source": "https://data.sec.gov/submissions/CIK0000924613.json",
+          "status": 200
+        }
+      },
+      "parser": "visible-excerpts-v1",
+      "evidence": [],
+      "parse_status": "UNSUPPORTED",
+      "full_derivation_evidence_count": 0
+    },
+    {
+      "company": "Nokia",
+      "form": "20-F",
+      "reportDate": "2024-12-31",
+      "accessionNumber": "0000924613-25-000008",
+      "before_time": "TIME_UNVERIFIED",
+      "before_parse": "UNSUPPORTED",
+      "time_status": "CROSSCHECKED_ACCEPTANCE",
+      "accepted_utc": "2025-03-13T17:24:32.000Z",
+      "sources": {
+        "source": {
+          "final_url": "https://www.sec.gov/Archives/edgar/data/924613/000092461325000008/nok-20241231.htm",
+          "hash": "13a0550a816111be4dd7754fd781b69c2cb24ef20ca3dd241fe9d467725be742",
+          "retrieved_at": "2026-12-21T08:38:48.129096+00:00",
+          "source": "https://www.sec.gov/Archives/edgar/data/924613/000092461325000008/nok-20241231.htm",
+          "status": 200
+        },
+        "index_source": {
+          "final_url": "https://www.sec.gov/Archives/edgar/data/924613/000092461325000008/0000924613-25-000008-index.html",
+          "hash": "b21e40d63c97dd086bfeb95326e572d46e5674ea7fdb2799a9c1357aa0e8b532",
+          "retrieved_at": "2026-12-21T08:39:15.936437+00:00",
+          "source": "https://www.sec.gov/Archives/edgar/data/924613/000092461325000008/0000924613-25-000008-index.html",
+          "status": 200
+        },
+        "submissions_source": {
+          "final_url": "https://data.sec.gov/submissions/CIK0000924613.json",
+          "hash": "082c6dd17b6fa93c80ff7918ac2cdb18f9a3138746f1922cd8957b61344873d4",
+          "retrieved_at": "2026-12-21T08:37:16.557584+00:00",
+          "source": "https://data.sec.gov/submissions/CIK0000924613.json",
+          "status": 200
+        }
+      },
+      "parser": "visible-excerpts-v1",
+      "evidence": [],
+      "parse_status": "UNSUPPORTED",
+      "full_derivation_evidence_count": 0
+    }
+  ],
+  "full_local_derivation_sha256": "167ea48663ef3352d41ec34fbd6a673435aa4831e4e937f25e202d1144d83a82"
+}

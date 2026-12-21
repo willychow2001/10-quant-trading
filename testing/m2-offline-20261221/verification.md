@@ -3,7 +3,9 @@
 Workspace: `C:/Users/VisMed/orca/workspaces/十席量化模擬交易台/chiton`.
 Branch: `feat/m2-offline-sec-research`.
 Baseline: `ebe6ef232cff24725be3d34074cb9cf70445741f`.
-Implementation commit: the local commit containing this evidence (resolve with `git log -1 --format=%H -- testing/m2-offline-20261221/verification.md`). No push, PR, deployment or external service verification.
+Original implementation commit: `f887ccdb6e6a843b77058977f162158ddb045dfb`. This evidence file was later corrected as noted below. No push, PR, deployment or external service verification.
+
+**Follow-up correction:** this section records the original `f887ccd` run. Neon subsequently requested changes for date/provenance/registration defects and found that its DST and disjoint-span test descriptions overstated what those original tests exercised. The corrected tests and current acceptance evidence are in [review-fix verification](../m2-review-fixes-20261221/verification.md); the original 196-pass result alone is not acceptance of those findings. Resolve the original implementation commit with `git log --reverse --format=%H -- tenseat/research` rather than the latest edit of this evidence file.
 
 ## Checks
 
@@ -27,7 +29,7 @@ The initial targeted run had four pytest setup errors because large byte paramet
 
 ## Acceptance limits
 
-- Separate **Gemini 4 Neon implementation review is pending**; no independent implementation PASS is claimed by this worker. The earlier Neon PASS applies to planning only.
+- Neon implementation review of `f887ccd` returned **CHANGES REQUESTED**; the corrected implementation requires a separate Neon recheck. The earlier Neon PASS applies to planning only.
 - This is a local fixture parser and injected request-contract implementation. Real SEC fetch coverage, XML/iXBRL fact contexts, three-way numeric/restatement analysis and broad filing parsing remain unsupported. Item-level amendment completeness relies on explicit fixture annotations; no full-filing review is claimed.
 - No provider SDK transport/runtime, token counting, actual billing reservation, API entitlement, provider latency or live retention behavior was tested. Request contracts must not be promoted as live integration. All actual fake transport calls run offline; no keys were accessed.
 - NY timezone data is absent in this environment. Naive SGML input is rejected; no positive IANA/DST conversion acceptance is claimed. Explicit-offset fixtures exercise cutoff behavior.

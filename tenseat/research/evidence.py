@@ -11,6 +11,36 @@ from .parser import PARSER_VERSION, parse
 FORMS = {"10-K", "10-Q", "10-K/A", "10-Q/A"}
 
 
+def filing_period(value):
+    if not isinstance(value, str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value):
+        raise ValueError("Invalid canonical period_end")
+    return date.fromisoformat(value)
+
+
+def source_status(metadata, accepted, boundary=None):
+    """Observation times describe the archived body version, not its URL history."""
+    root = ("https://www.sec.gov/Archives/edgar/data/" + str(int(metadata["cik"])) + "/"
+            + metadata["accession"].replace("-", "") + "/")
+    expected = {"submissions": {"https://data.sec.gov/submissions/CIK" + metadata["cik"] + ".json"},
+                "index": {root + metadata["accession"] + "-index.html"},
+                "sgml": {root + metadata["accession"] + ".txt", root + metadata["accession"] + "-index-headers.html"}}
+    sources = metadata.get("time_sources", [])
+    if not isinstance(sources, list) or not all(isinstance(source, dict) for source in sources):
+        return "TIME_UNVERIFIED"
+    kinds = [source.get("kind") for source in sources]
+    if not {"submissions", "index"} <= set(kinds) or len(kinds) != len(set(kinds)):
+        return "TIME_UNVERIFIED"
+    for source in sources:
+        if not {"first_seen", "fetched_at", "url"} <= source.keys():
+            return "INCOMPLETE_PROVENANCE"
+        first, fetched = instant(source["first_seen"]), instant(source["fetched_at"])
+        if source["url"] not in expected.get(source["kind"], set()) or not accepted <= first <= fetched:
+            return "TIME_UNVERIFIED"
+        if boundary is not None and fetched > boundary:
+            return "AFTER_CUTOFF"
+    return "VALID"
+
+
 def acceptance(metadata):
     """All available candidates must agree; acceptance is not dissemination."""
     candidates = []
@@ -34,6 +64,10 @@ def acceptance(metadata):
             elif source["kind"] == "index":
                 values = re.findall(r"Accepted\s*</div>\s*<div[^>]*>\s*([^<]+)", source["raw"], re.I)
                 if values != [metadata.get("index_accepted")]:
+                    return None, "TIME_UNVERIFIED"
+            elif source["kind"] == "sgml":
+                values = re.findall(r"<ACCEPTANCE-DATETIME>\s*(\d{14})\b", source["raw"], re.I)
+                if values != [metadata.get("sgml_accepted")]:
                     return None, "TIME_UNVERIFIED"
             else:
                 return None, "TIME_UNVERIFIED"
@@ -68,7 +102,7 @@ def ingest(raw, metadata):
         raise ValueError("UNSUPPORTED form")
     if not re.fullmatch(r"\d{10}", metadata["cik"]) or not re.fullmatch(r"\d{10}-\d{2}-\d{6}", metadata["accession"]):
         raise ValueError("Invalid SEC identity")
-    date.fromisoformat(metadata["period_end"])
+    filing_period(metadata["period_end"])
     expected = ("https://www.sec.gov/Archives/edgar/data/" + str(int(metadata["cik"])) + "/"
                 + metadata["accession"].replace("-", "") + "/" + metadata["document"])
     if not re.fullmatch(r"[A-Za-z0-9_.-]+\.html?", metadata["document"]) or metadata["url"] != expected:
@@ -81,6 +115,12 @@ def ingest(raw, metadata):
     accepted, confidence = acceptance(metadata)
     if accepted and (fetched < accepted or first < accepted):
         confidence = "TIME_UNVERIFIED"
+    if accepted:
+        try:
+            if source_status(metadata, accepted) != "VALID":
+                confidence = "TIME_UNVERIFIED"
+        except (ValueError, TypeError, KeyError):
+            confidence = "TIME_UNVERIFIED"
     raw_hash = digest(raw)
     artifact = {"metadata": dict(metadata), "raw_hash": raw_hash, "parser": PARSER_VERSION,
                 "acceptance_confidence": confidence,
@@ -106,18 +146,18 @@ def eligible(artifact, cutoff):
         return False, "TIME_UNVERIFIED"
     if meta["archive_mode"] != "forward":
         return False, "PIT_RECONSTRUCTED"
-    if any(instant(meta[k]) > boundary for k in ("first_seen", "fetched_at")):
-        return False, "AFTER_CUTOFF"
-    for source in meta.get("time_sources", []):
-        if not {"first_seen", "fetched_at", "url"} <= source.keys():
-            return False, "INCOMPLETE_PROVENANCE"
-        first, fetched = instant(source["first_seen"]), instant(source["fetched_at"])
-        if first > fetched:
+    try:
+        accepted = instant(artifact["accepted_at"])
+        first, fetched = instant(meta["first_seen"]), instant(meta["fetched_at"])
+        if not accepted <= first <= fetched:
             return False, "TIME_UNVERIFIED"
-        if fetched > boundary or first > boundary:
+        if fetched > boundary:
             return False, "AFTER_CUTOFF"
-    if instant(artifact["accepted_at"]) > boundary:
-        return False, "AFTER_CUTOFF"
+        status = source_status(meta, accepted, boundary)
+        if status != "VALID":
+            return False, status
+    except (ValueError, TypeError, KeyError):
+        return False, "TIME_UNVERIFIED"
     return True, "PIT_VERIFIED_LOCAL_ARCHIVE"
 
 
@@ -132,7 +172,7 @@ def effective(base, amendments, cutoff):
     for amendment in amendments:
         meta = amendment["metadata"]
         if (meta["form"] != base["metadata"]["form"] + "/A" or meta["cik"] != base["metadata"]["cik"]
-                or meta["period_end"] != base["metadata"]["period_end"]
+                or filing_period(meta["period_end"]) != filing_period(base["metadata"]["period_end"])
                 or meta.get("amends_accession") != base["metadata"]["accession"]):
             raise ValueError("Amendment identity mismatch")
         if not eligible(amendment, cutoff)[0]:
@@ -141,7 +181,7 @@ def effective(base, amendments, cutoff):
             raise ValueError("Ambiguous amendment ordering")
         previous = instant(amendment["accepted_at"])
         scope = meta.get("amended_items")
-        if not scope or len(scope) != len(set(scope)) or set(scope) != set(amendment["spans"]) or meta.get("full_items") is not True:
+        if not isinstance(scope, list) or not scope or not all(isinstance(item, str) for item in scope) or len(scope) != len(set(scope)) or set(scope) != set(amendment["spans"]) or meta.get("full_items") is not True:
             raise ValueError("PARTIAL_PARSE: unclear amendment scope")
         if any(item not in view for item in scope):
             raise ValueError("Unknown amended Item")
@@ -151,7 +191,7 @@ def effective(base, amendments, cutoff):
 
 def comparison(prior, current, prior_view, current_view, cutoff):
     a, b = prior["metadata"], current["metadata"]
-    if a["cik"] != b["cik"] or a["form"] != b["form"] or a["accession"] == b["accession"] or a["period_end"] >= b["period_end"]:
+    if a["cik"] != b["cik"] or a["form"] != b["form"] or a["accession"] == b["accession"] or filing_period(a["period_end"]) >= filing_period(b["period_end"]):
         raise ValueError("Incomparable filing identity")
     # A quarter identifier is explicit; no fiscal-calendar inference.
     if a.get("fiscal_quarter") != b.get("fiscal_quarter") or not a.get("fiscal_quarter"):

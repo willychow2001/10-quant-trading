@@ -55,9 +55,9 @@ class Research:
         start, end = instant(now), instant(deadline)
         if not instant(cutoff) <= start < end:
             raise ValueError("Invalid cutoff/deadline")
-        prior, current = self.store.object(prior_key), self.store.object(current_key)
-        amendments_a = [self.store.object(k) for k in prior_amendments]
-        amendments_b = [self.store.object(k) for k in current_amendments]
+        prior, current = self.store.verified_artifact(prior_key), self.store.verified_artifact(current_key)
+        amendments_a = [self.store.verified_artifact(k) for k in prior_amendments]
+        amendments_b = [self.store.verified_artifact(k) for k in current_amendments]
         a, b = effective(prior, amendments_a, cutoff), effective(current, amendments_b, cutoff)
         packet = comparison(prior, current, a, b, cutoff)
         manifests = [prior, current, *amendments_a, *amendments_b]
@@ -69,7 +69,10 @@ class Research:
         packet["manifest"] = [{key: value for key, value in artifact.items() if key not in {"spans", "metadata"}}
                               | {"metadata": {key: value for key, value in artifact["metadata"].items() if key != "time_sources"}}
                               for artifact in manifests]
-        packet["families"] = {artifact["family"]: artifact["dependencies"] for artifact in manifests}
+        families = {}
+        for artifact in manifests:
+            families.setdefault(artifact["family"], set()).update(artifact["dependencies"])
+        packet["families"] = {family: sorted(dependencies) for family, dependencies in families.items()}
         # All provider/model/config choices are frozen before either seat runs.
         body = {"packet": packet, "artifact_manifests": manifests,
                 "artifact_keys": [prior_key, current_key, *prior_amendments, *current_amendments],

@@ -1,0 +1,68 @@
+FFFFFFFF                                                                 [100%]
+================================== FAILURES ===================================
+_________________ test_noncanonical_period_rejected[20250101] _________________
+tests\test_research.py:301: in test_noncanonical_period_rejected
+    with pytest.raises(ValueError, match="period"):
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   Failed: DID NOT RAISE <class 'ValueError'>
+________________ test_noncanonical_period_rejected[2025-W01-1] ________________
+tests\test_research.py:301: in test_noncanonical_period_rejected
+    with pytest.raises(ValueError, match="period"):
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   Failed: DID NOT RAISE <class 'ValueError'>
+________ test_invalid_time_source_never_pit_verified[before_accepted] _________
+tests\test_research.py:321: in test_invalid_time_source_never_pit_verified
+    assert eligible(ingest(raw, meta), CUTOFF) == (False, "TIME_UNVERIFIED")
+E   AssertionError: assert (True, 'PIT_V...OCAL_ARCHIVE') == (False, 'TIME_UNVERIFIED')
+E
+E     At index 0 diff: True != False
+E     Use -v to get more diff
+___________ test_invalid_time_source_never_pit_verified[empty_url] ____________
+tests\test_research.py:321: in test_invalid_time_source_never_pit_verified
+    assert eligible(ingest(raw, meta), CUTOFF) == (False, "TIME_UNVERIFIED")
+E   AssertionError: assert (True, 'PIT_V...OCAL_ARCHIVE') == (False, 'TIME_UNVERIFIED')
+E
+E     At index 0 diff: True != False
+E     Use -v to get more diff
+__________ test_invalid_time_source_never_pit_verified[foreign_url] ___________
+tests\test_research.py:321: in test_invalid_time_source_never_pit_verified
+    assert eligible(ingest(raw, meta), CUTOFF) == (False, "TIME_UNVERIFIED")
+E   AssertionError: assert (True, 'PIT_V...OCAL_ARCHIVE') == (False, 'TIME_UNVERIFIED')
+E
+E     At index 0 diff: True != False
+E     Use -v to get more diff
+_____________ test_invalid_time_source_never_pit_verified[naive] ______________
+tests\test_research.py:321: in test_invalid_time_source_never_pit_verified
+    assert eligible(ingest(raw, meta), CUTOFF) == (False, "TIME_UNVERIFIED")
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tenseat\research\evidence.py:114: in eligible
+    first, fetched = instant(source["first_seen"]), instant(source["fetched_at"])
+                                                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tenseat\research\common.py:19: in instant
+    raise ValueError("Timestamp requires explicit offset")
+E   ValueError: Timestamp requires explicit offset
+_________ test_invalid_time_source_never_pit_verified[missing_offset] _________
+tests\test_research.py:321: in test_invalid_time_source_never_pit_verified
+    assert eligible(ingest(raw, meta), CUTOFF) == (False, "TIME_UNVERIFIED")
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tenseat\research\evidence.py:114: in eligible
+    first, fetched = instant(source["first_seen"]), instant(source["fetched_at"])
+                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tenseat\research\common.py:19: in instant
+    raise ValueError("Timestamp requires explicit offset")
+E   ValueError: Timestamp requires explicit offset
+_____________ test_freeze_requires_verified_artifact_and_raw_blob _____________
+tests\test_research.py:330: in test_freeze_requires_verified_artifact_and_raw_blob
+    with pytest.raises(ValueError, match="artifact"):
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   Failed: DID NOT RAISE <class 'ValueError'>
+=========================== short test summary info ===========================
+FAILED tests/test_research.py::test_noncanonical_period_rejected[20250101] - ...
+FAILED tests/test_research.py::test_noncanonical_period_rejected[2025-W01-1]
+FAILED tests/test_research.py::test_invalid_time_source_never_pit_verified[before_accepted]
+FAILED tests/test_research.py::test_invalid_time_source_never_pit_verified[empty_url]
+FAILED tests/test_research.py::test_invalid_time_source_never_pit_verified[foreign_url]
+FAILED tests/test_research.py::test_invalid_time_source_never_pit_verified[naive]
+FAILED tests/test_research.py::test_invalid_time_source_never_pit_verified[missing_offset]
+FAILED tests/test_research.py::test_freeze_requires_verified_artifact_and_raw_blob
+8 failed, 62 deselected in 4.04s

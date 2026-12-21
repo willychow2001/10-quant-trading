@@ -4,6 +4,7 @@ import json
 import sqlite3
 import subprocess
 import sys
+from datetime import datetime, timedelta, tzinfo
 from pathlib import Path
 
 import pytest
@@ -89,6 +90,9 @@ def test_quarterly_part_item_alignment():
     meta.update(form="10-Q", fiscal_quarter="Q3")
     prior = ingest(raw.replace(b"litigation", b"prior litigation"), meta)
     assert set(current["spans"]) == {"I:1", "II:1"}
+    assert "PART II" not in current["spans"]["I:1"]["text"]
+    assert "PART II" not in current["spans"]["I:1"]["raw"]
+    assert current["spans"]["I:1"]["raw"].endswith("</p>")
     packet = comparison(prior, current, effective(prior, [], CUTOFF), effective(current, [], CUTOFF), CUTOFF)
     assert len(packet["changes"]) == 2
     meta = fixture("amendment")[1]
@@ -149,11 +153,44 @@ def test_naive_sgml_without_timezone_data_is_not_shifted(monkeypatch):
     assert calls == ["America/New_York"]
 
 
-@pytest.mark.parametrize("sgml", ["20261101013000", "20260308023000"])
-def test_dst_ambiguous_or_nonexistent(sgml):
+class FixtureEastern(tzinfo):
+    """Synthetic 2026 transition rules to test logic without host IANA data."""
+    def utcoffset(self, dt):
+        local = dt.replace(tzinfo=None)
+        if datetime(2026, 3, 8, 2) <= local < datetime(2026, 3, 8, 3):
+            return timedelta(hours=-5 if dt.fold == 0 else -4)
+        if datetime(2026, 11, 1, 1) <= local < datetime(2026, 11, 1, 2):
+            return timedelta(hours=-4 if dt.fold == 0 else -5)
+        return timedelta(hours=-4 if datetime(2026, 3, 8, 3) <= local < datetime(2026, 11, 1, 1) else -5)
+
+    def dst(self, dt):
+        return self.utcoffset(dt) + timedelta(hours=5)
+
+
+def accepted_metadata(stamp):
     meta = fixture("current")[1]
+    meta.update(submissions_accepted=stamp, index_accepted=stamp)
+    meta["time_sources"][0]["raw"] = json.dumps({"filings": {"recent": {
+        "accessionNumber": [meta["accession"]], "acceptanceDateTime": [stamp]}}})
+    meta["time_sources"][1]["raw"] = "<html><div>Accepted</div><div>" + stamp + "</div></html>"
+    return meta
+
+
+@pytest.mark.parametrize("sgml,stamp", [("20261101013000", "2026-11-01T05:30:00Z"),
+                                        ("20260308023000", "2026-03-08T07:30:00Z")])
+def test_dst_ambiguous_or_nonexistent(monkeypatch, sgml, stamp):
+    # Candidates deliberately match fold=0: deleting the DST guard must fail this test.
+    monkeypatch.setattr("tenseat.research.evidence.ZoneInfo", lambda _: FixtureEastern())
+    meta = accepted_metadata(stamp)
     meta.update(sgml_accepted=sgml, sgml_timezone_basis="America/New_York")
     assert acceptance(meta)[1] == "TIME_UNVERIFIED"
+
+
+def test_unambiguous_sgml_conversion_with_stub(monkeypatch):
+    monkeypatch.setattr("tenseat.research.evidence.ZoneInfo", lambda _: FixtureEastern())
+    meta = accepted_metadata("2026-01-06T19:59:00Z")
+    meta.update(sgml_accepted="20260106145900", sgml_timezone_basis="America/New_York")
+    assert acceptance(meta)[1] == "CROSSCHECKED_ACCEPTANCE"
 
 
 def test_amendment_preserves_unamended_item(artifacts):
@@ -235,11 +272,149 @@ def test_contracts_independent_same_packet_no_peer_results(round_):
     assert report["coverage"] == "2/10" and report["decision"] == "REVIEW" and report["revealed_in_m1"] == 0
 
 
+class ItemTransport(FakeTransport):
+    def __init__(self, item):
+        super().__init__("BUY")
+        self.item = item
+
+    def __call__(self, req):
+        response = super().__call__(req)
+        spans = json.loads(req["input"])["spans"]
+        claim = response["output"]["claims"][0]
+        claim["citations"] = [cite for cite in claim["citations"] if spans[cite["id"]]["item"] == self.item]
+        return response
+
+
 def test_two_buy_same_family_rejected_even_distinct_spans(round_):
     research, _, _ = round_
-    for seat in (1, 10):
-        research.dispatch("r", seat, FakeTransport("BUY"), lambda: NOW)
-    assert "SHARED_SOURCE_FAMILY_NO_INDEPENDENT_ADDITIONS" in research.report("r")["reasons"]
+    for seat, item in ((1, "1"), (10, "1A")):
+        research.dispatch("r", seat, ItemTransport(item), lambda: NOW)
+    report = research.report("r")
+    ids = [{cite["id"] for cite in seat["result"]["response"]["output"]["claims"][0]["citations"]}
+           for seat in report["seats"].values()]
+    assert all(seat["status"] == "VALID" for seat in report["seats"].values())
+    assert all(ids) and ids[0].isdisjoint(ids[1])
+    assert "SHARED_SOURCE_FAMILY_NO_INDEPENDENT_ADDITIONS" in report["reasons"]
+
+
+@pytest.mark.parametrize("period", ["20250101", "2025-W01-1"])
+def test_noncanonical_period_rejected(period, artifacts):
+    raw, meta = fixture("current")
+    meta["period_end"] = period
+    with pytest.raises(ValueError, match="period"):
+        ingest(raw, meta)
+    current = copy.deepcopy(artifacts[1])
+    current["metadata"]["period_end"] = period
+    prior = copy.deepcopy(artifacts[0])
+    prior["metadata"]["period_end"] = "2025-09-30"
+    with pytest.raises(ValueError):
+        comparison(prior, current, prior["spans"], current["spans"], CUTOFF)
+
+
+def test_canonical_reversed_periods_rejected(artifacts):
+    prior, current = copy.deepcopy(artifacts[:2])
+    prior["metadata"]["period_end"] = "2025-09-30"
+    current["metadata"]["period_end"] = "2025-01-01"
+    with pytest.raises(ValueError, match="Incomparable"):
+        comparison(prior, current, prior["spans"], current["spans"], CUTOFF)
+
+
+@pytest.mark.parametrize("mutation", ["before_accepted", "empty_url", "foreign_url", "naive", "missing_offset"])
+def test_invalid_time_source_never_pit_verified(mutation):
+    raw, meta = fixture("current")
+    original = ingest(raw, meta)
+    source = meta["time_sources"][0]
+    if mutation == "before_accepted":
+        source.update(first_seen="2020-01-01T00:00:00Z", fetched_at="2020-01-01T00:00:01Z")
+    elif mutation == "empty_url":
+        source["url"] = ""
+    elif mutation == "foreign_url":
+        source["url"] = "https://example.com/submissions.json"
+    else:
+        source["fetched_at" if mutation == "naive" else "first_seen"] = "2026-01-06T20:00:01"
+    assert eligible(ingest(raw, meta), CUTOFF) == (False, "TIME_UNVERIFIED")
+    original["metadata"] = meta
+    assert eligible(original, CUTOFF) == (False, "TIME_UNVERIFIED")
+
+
+def test_freeze_requires_verified_artifact_and_raw_blob(tmp_path, artifacts):
+    store = ResearchStore(str(tmp_path / "r.db"))
+    try:
+        prior_key = store.artifact(artifacts[0], fixture("prior")[0])
+        forged = copy.deepcopy(artifacts[1])
+        forged["family"] = "independent-forged"
+        with pytest.raises(ValueError, match="artifact"):
+            store.put("artifact", forged)
+        # A generic immutable object must not be accepted as a verified artifact.
+        key = store.put("unverified", forged)
+        with pytest.raises(ValueError):
+            Research(store).freeze("bad", prior_key, key, CUTOFF, DEADLINE, CUTOFF)
+        # Simulate an old bypass record: correct kind/content but no matching blob.
+        store.db.execute("INSERT INTO objects VALUES(?,?,?)", (digest(artifacts[1]), "artifact", canonical(artifacts[1])))
+        with pytest.raises(ValueError, match="[Bb]lob"):
+            Research(store).freeze("missing", prior_key, digest(artifacts[1]), CUTOFF, DEADLINE, CUTOFF)
+        store.db.execute("INSERT INTO blobs VALUES(?,?)", (artifacts[1]["raw_hash"], b"wrong raw bytes"))
+        with pytest.raises(ValueError, match="[Bb]lob"):
+            Research(store).freeze("corrupt", prior_key, digest(artifacts[1]), CUTOFF, DEADLINE, CUTOFF)
+        assert store.db.execute("SELECT count(*) FROM runs").fetchone()[0] == 0
+    finally:
+        store.close()
+
+
+def test_freeze_revalidates_manifest_even_with_raw_blob(tmp_path, artifacts):
+    store = ResearchStore(str(tmp_path / "r.db"))
+    try:
+        prior = store.artifact(artifacts[0], fixture("prior")[0])
+        raw = fixture("current")[0]
+        store.db.execute("INSERT INTO blobs VALUES(?,?)", (digest(raw), raw))
+        forged = copy.deepcopy(artifacts[1])
+        forged["family"] = "independent-forged"
+        store.db.execute("INSERT INTO objects VALUES(?,?,?)", (digest(forged), "artifact", canonical(forged)))
+        with pytest.raises(ValueError, match="family mismatch"):
+            Research(store).freeze("bad", prior, digest(forged), CUTOFF, DEADLINE, CUTOFF)
+    finally:
+        store.close()
+
+
+@pytest.mark.parametrize("scope", ["1", {"1": True}, [1], [["1"]]])
+def test_amendment_scope_must_be_list_of_strings(artifacts, scope):
+    amendment = copy.deepcopy(artifacts[2])
+    amendment["spans"] = {"1": amendment["spans"]["1A"]}
+    amendment["metadata"]["amended_items"] = scope
+    with pytest.raises(ValueError, match="scope"):
+        effective(artifacts[1], [amendment], CUTOFF)
+
+
+def test_closed_run_cannot_be_deleted_renamed_or_reopened(round_, tmp_path):
+    research, store, _ = round_
+    before = research.finish("r", NOW)
+    for sql in ("DELETE FROM runs WHERE id='r'", "UPDATE runs SET closed=0 WHERE id='r'",
+                "UPDATE runs SET id='replacement' WHERE id='r'"):
+        with pytest.raises(sqlite3.IntegrityError):
+            store.db.execute(sql)
+    reopened = ResearchStore(str(tmp_path / "research.db"))
+    try:
+        assert Research(reopened).dispatch("r", 1, FakeTransport("BUY"), lambda: NOW) == before
+    finally:
+        reopened.close()
+
+
+def test_valueless_style_attribute():
+    assert "safe text" in parse(b'<html><body><h2>Item 1. Title</h2><p style>safe text</p></body></html>')["1"]["text"]
+
+
+def test_raw_sgml_provenance_is_hashed(monkeypatch):
+    monkeypatch.setattr("tenseat.research.evidence.ZoneInfo", lambda _: FixtureEastern())
+    raw, meta = fixture("current")
+    meta.update(sgml_accepted="20260106145900", sgml_timezone_basis="America/New_York")
+    source = {**meta["time_sources"][1], "kind": "sgml", "raw": "<ACCEPTANCE-DATETIME>20260106145900\n"}
+    source["url"] = source["url"].replace("-index.html", ".txt")
+    meta["time_sources"].append(source)
+    artifact = ingest(raw, meta)
+    assert eligible(artifact, CUTOFF)[0]
+    assert artifact["provenance_hashes"]["sgml"] == digest(source["raw"].encode())
+    source["raw"] = "<ACCEPTANCE-DATETIME>20260106145800\n"
+    assert eligible(ingest(raw, meta), CUTOFF)[1] == "TIME_UNVERIFIED"
 
 
 @pytest.mark.parametrize("mutation,expected", [

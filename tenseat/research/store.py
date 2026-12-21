@@ -34,6 +34,9 @@ class ResearchStore:
         CREATE TRIGGER IF NOT EXISTS no_seal_update BEFORE UPDATE ON jobs WHEN OLD.seal IS NOT NULL BEGIN SELECT RAISE(ABORT,'sealed job'); END;
         CREATE TRIGGER IF NOT EXISTS no_seal_delete BEFORE DELETE ON jobs WHEN OLD.seal IS NOT NULL BEGIN SELECT RAISE(ABORT,'sealed job'); END;
         CREATE TRIGGER IF NOT EXISTS no_run_rebind BEFORE UPDATE OF hash,body ON runs BEGIN SELECT RAISE(ABORT,'frozen run'); END;
+        CREATE TRIGGER IF NOT EXISTS no_run_identity_change BEFORE UPDATE OF id ON runs BEGIN SELECT RAISE(ABORT,'frozen run'); END;
+        CREATE TRIGGER IF NOT EXISTS no_run_delete BEFORE DELETE ON runs BEGIN SELECT RAISE(ABORT,'frozen run'); END;
+        CREATE TRIGGER IF NOT EXISTS no_run_reopen BEFORE UPDATE OF closed ON runs WHEN NEW.closed NOT IN (0,1) OR (OLD.closed=1 AND NEW.closed != 1) BEGIN SELECT RAISE(ABORT,'closed run'); END;
         CREATE TRIGGER IF NOT EXISTS no_attempt_update BEFORE UPDATE ON attempts BEGIN SELECT RAISE(ABORT,'immutable attempt'); END;
         CREATE TRIGGER IF NOT EXISTS no_attempt_delete BEFORE DELETE ON attempts BEGIN SELECT RAISE(ABORT,'immutable attempt'); END;
         CREATE TRIGGER IF NOT EXISTS no_audit_update BEFORE UPDATE ON audit BEGIN SELECT RAISE(ABORT,'append-only audit'); END;
@@ -51,8 +54,15 @@ class ResearchStore:
             raise
 
     def put(self, kind, value):
+        if kind == "artifact":
+            raise ValueError("Use artifact() to register verified artifact bytes")
+        return self._put(kind, value)
+
+    def _put(self, kind, value):
         key, body = digest(value), canonical(value)
         self.db.execute("INSERT OR IGNORE INTO objects VALUES(?,?,?)", (key, kind, body))
+        if self.db.execute("SELECT kind FROM objects WHERE id=?", (key,)).fetchone()[0] != kind:
+            raise ValueError("Object kind conflict")
         return key
 
     def artifact(self, artifact, raw):
@@ -63,15 +73,28 @@ class ResearchStore:
             raise ValueError("Artifact manifest/span/family mismatch")
         with self.transaction():
             self.db.execute("INSERT OR IGNORE INTO blobs VALUES(?,?)", (digest(raw), raw))
-            return self.put("artifact", artifact)
+            return self._put("artifact", artifact)
+
+    def verified_artifact(self, key):
+        """Revalidate durable bytes/manifest at freeze, including legacy records."""
+        from .evidence import ingest
+        artifact = self.object(key, kind="artifact")
+        row = self.db.execute("SELECT body FROM blobs WHERE id=?", (artifact["raw_hash"],)).fetchone()
+        if not row or digest(row[0]) != artifact["raw_hash"]:
+            raise ValueError("Artifact blob missing/hash mismatch")
+        if canonical(ingest(row[0], artifact["metadata"])) != canonical(artifact):
+            raise ValueError("Artifact manifest/span/family mismatch")
+        return artifact
 
     def audit(self, run, value):
         self.db.execute("INSERT INTO audit(run,body) VALUES(?,?)", (run, canonical(value)))
 
-    def object(self, key):
-        row = self.db.execute("SELECT body FROM objects WHERE id=?", (key,)).fetchone()
+    def object(self, key, kind=None):
+        row = self.db.execute("SELECT body,kind FROM objects WHERE id=?", (key,)).fetchone()
         if not row or digest(json.loads(row[0])) != key:
             raise ValueError("Object missing/hash mismatch")
+        if kind is not None and row[1] != kind:
+            raise ValueError("Object kind mismatch")
         return json.loads(row[0])
 
     def close(self):

@@ -10,7 +10,7 @@ import subprocess
 import sys
 from html.parser import HTMLParser
 
-PARSER_VERSION = "bounded-html-v1"
+PARSER_VERSION = "bounded-html-v2"
 MAX_BYTES = 2_000_000
 MAX_NODES = 50_000
 MAX_DEPTH = 128
@@ -25,6 +25,7 @@ class Extractor(HTMLParser):
         self.lines = [0]
         self.lines += [m.end() for m in re.finditer("\n", source)]
         self.stack = []
+        self.tag_starts = []
         self.nodes = []
         self.count = 0
 
@@ -33,10 +34,12 @@ class Extractor(HTMLParser):
         if self.count > MAX_NODES:
             raise ValueError("Node limit")
         attrs = dict(attrs)
-        if "hidden" in attrs or re.search(r"display\s*:\s*none|visibility\s*:\s*hidden", attrs.get("style", ""), re.I):
+        if "hidden" in attrs or re.search(r"display\s*:\s*none|visibility\s*:\s*hidden", attrs.get("style") or "", re.I):
             raise ValueError("PARTIAL_PARSE: hidden CSS content unsupported")
         if tag not in {"br", "hr", "img", "meta", "link", "input", "wbr", "source"}:
             self.stack.append(tag)
+            line, col = self.getpos()
+            self.tag_starts.append(self.lines[line - 1] + col)
         if len(self.stack) > MAX_DEPTH:
             raise ValueError("Depth limit")
 
@@ -48,6 +51,7 @@ class Extractor(HTMLParser):
         if tag in self.stack:
             index = len(self.stack) - 1 - self.stack[::-1].index(tag)
             del self.stack[index:]
+            del self.tag_starts[index:]
 
     def handle_data(self, data):
         self.count += 1
@@ -59,7 +63,9 @@ class Extractor(HTMLParser):
             return
         line, col = self.getpos()
         start = self.lines[line - 1] + col
-        self.nodes.append((start, " ".join(data.split()), "table" in self.stack))
+        boundary = next((self.tag_starts[i] for i in range(len(self.stack) - 1, -1, -1)
+                         if self.stack[i] in {"h1", "h2", "h3", "h4", "h5", "h6", "p", "div"}), start)
+        self.nodes.append((start, " ".join(data.split()), "table" in self.stack, boundary))
 
 
 def _extract(raw):
@@ -73,10 +79,11 @@ def _extract(raw):
     parser.close()
     if parser.stack or not re.search(r"</html\s*>\s*$", source, re.I):
         raise ValueError("PARTIAL_PARSE: incomplete HTML envelope")
-    headings, part = [], None
-    for i, (_, text, _) in enumerate(parser.nodes):
+    headings, parts, part = [], [], None
+    for i, (_, text, _, _) in enumerate(parser.nodes):
         if match := PART.match(text):
             part = match.group(1).upper()
+            parts.append(i)
         if match := ITEM.match(text):
             headings.append((i, match, part))
     if not headings:
@@ -87,12 +94,15 @@ def _extract(raw):
         if key in items:
             raise ValueError("PARTIAL_PARSE: repeated Item (TOC/Part ambiguity)")
         end_index = headings[n + 1][0] if n + 1 < len(headings) else len(parser.nodes)
+        end_index = min([end_index] + [part_index for part_index in parts if index < part_index < end_index])
         start = parser.nodes[index][0]
-        end = parser.nodes[end_index][0] if end_index < len(parser.nodes) else len(source)
+        end = parser.nodes[end_index][3] if end_index < len(parser.nodes) else len(source)
+        if end <= start:
+            raise ValueError("PARTIAL_PARSE: overlapping Item boundaries")
         nodes = parser.nodes[index:end_index]
         items[key] = {"start": start, "end": end, "raw": source[start:end],
-                      "text": "\n".join(t for _, t, _ in nodes),
-                      "tables": [t for _, t, table in nodes if table]}
+                      "text": "\n".join(t for _, t, _, _ in nodes),
+                      "tables": [t for _, t, table, _ in nodes if table]}
     return items
 
 

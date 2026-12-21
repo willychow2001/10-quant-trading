@@ -8,13 +8,32 @@ import socket
 import zoneinfo
 from pathlib import Path
 
-from .visible import Visible, MAX_BYTES
+from .visible import Visible, MAX_BYTES, VOID, safe_style
 from .download import cached, sha, replay, instant, time_status
 
-VERSION = '10k-static-v1'
-NORMALIZATION = 'html-entities-whitespace-v1'
+VERSION = '10k-static-v2'
+NORMALIZATION = 'adjacent-inline-block-whitespace-v2'
 ITEMS = '1 1A 1B 1C 2 3 4 5 6 7 7A 8 9 9A 9B 9C 10 11 12 13 14 15 16'.split()
 FOCUS = ['1', '1A', '7', '7A', '8']
+TITLES = {
+ '1': r'business', '1A': r'risk factors', '1B': r'unresolved staff comments',
+ '1C': r'cybersecurity', '2': r'properties', '3': r'legal proceedings',
+ '4': r'mine safety disclosures',
+ '5': r"market for registrant's common equity, related stockholders? matters and issuer purchases of equity securities",
+ '6': r'\[reserved\]',
+ '7': r"management's discussion and analysis of financial condition and results of(?: operations)?",
+ '7A': r'quantitative and qualitative disclosures about market risk',
+ '8': r'financial statements and supplementary data',
+ '9': r'changes in and disagreements with accountants on accounting and financial disclosure',
+ '9A': r'controls and procedures', '9B': r'other information',
+ '9C': r'disclosure regarding foreign jurisdictions that prevent inspections',
+ '10': r'directors, executive officers and corporate governance',
+ '11': r'executive compensation',
+ '12': r'security ownership of certain beneficial owners and management and related stockholder matters',
+ '13': r'certain relationships and related transactions, and director independence',
+ '14': r'principal accountant fees and services',
+ '15': r'exhibits? and financial statement schedules', '16': r'form 10-k summary',
+}
 LIMITATIONS = ['Conservative CSS exclusions; omitted subtrees are not recovered.',
  'Tables are flattened text only; no cell relationships, XBRL numbers or accounting comparability.',
  'Cross references are not resolved; page headers may remain; block boundaries are HTML blocks, not semantic paragraphs.',
@@ -25,46 +44,105 @@ class Blocks(Visible):
     def __init__(self, source):
         super().__init__(source)
         self.blocks, self.parts, self.omitted = [], [], 0
+        self.context, self.events = [], []
 
     def flush(self):
         if self.parts:
-            text = ' '.join(html.unescape(x[2]) for x in self.parts)
+            text = ''.join(html.unescape(x[2]) for x in self.parts)
             text = ' '.join(text.split())
             if text:
                 self.blocks.append(dict(start=self.parts[0][0], end=self.parts[-1][1], text=text,
-                                        table=any(t == 'table' for t, _ in self.stack)))
+                                        table=any(t == 'table' for t, _ in self.stack),
+                                        heading_container=next((t for t,_ in reversed(self.stack) if t in {'div','p','li','h1','h2','h3'}),None) in {'div','h1','h2','h3'},
+                                        boundary_forbidden=any(x[3] for x in self.parts)))
             self.parts = []
 
     def handle_starttag(self, tag, attrs):
-        if tag in {'div','p','tr','h1','h2','h3','br'}:
+        in_table = any(t == 'table' for t,_ in self.stack)
+        block_layout = bool(re.search(r'(?:^|;)\s*display\s*:\s*block\s*(?:;|$)',dict(attrs).get('style') or '',re.I))
+        if (tag in {'div','p','tr','td','th','li','ul','ol','h1','h2','h3','br'} or block_layout) and (not in_table or tag == 'tr'):
             self.flush()
-        # Audited hanging indentation is safe only with equal positive padding.
+        elif in_table and tag in {'div','p','td','th','br'} and self.parts:
+            end = self.parts[-1][1]
+            self.parts.append((end,end,' ',False))
+        # Extend only audited, non-concealing inline layout declarations.
         adjusted = []
         for key,value in attrs:
             if key == 'style' and value:
                 value = re.sub(r'(?i)(^|;)-sec-extract:summary(?=;|$)', r'\1-sec-extract:exhibit', value)
                 indent = re.search(r'(?:^|;)text-indent:-([0-9]+(?:\.[0-9]+)?)pt(?:;|$)',value)
-                if indent and re.search(r'(?:^|;)padding-left:'+re.escape(indent[1])+r'pt(?:;|$)',value):
+                padding = re.search(r'(?:^|;)padding-left:([0-9]+(?:\.[0-9]+)?)pt(?:;|$)',value)
+                left_padding = float(padding[1]) if padding else 0
+                shorthand = re.search(r'(?:^|;)padding:([^;]+)',value)
+                if not padding and shorthand:
+                    units = shorthand[1].split()
+                    left = units[3] if len(units)==4 else units[1] if len(units)>1 else units[0]
+                    if re.fullmatch(r'[0-9]+(?:\.[0-9]+)?pt',left):
+                        left_padding = float(left[:-2])
+                if indent and left_padding >= float(indent[1]):
                     value = re.sub(r'text-indent:-'+re.escape(indent[1])+r'pt', 'text-indent:0',value)
+                # Small, explicitly bounded baseline shifts on inline spans.
+                top = re.search(r'(?:^|;)top:(-?[0-9]+(?:\.[0-9]+)?)pt(?:;|$)',value)
+                if tag == 'span' and top and abs(float(top[1])) <= 4 and 'position:relative' in value and not re.search(r'(?:^|;)(?:left|right|bottom):',value):
+                    value = re.sub(r'(?:^|;)(?:position:relative|top:-?[0-9.]+pt)(?=;|$)','',value)
+                    value = re.sub(r'font-size:([4-5](?:\.[0-9]+)?)pt', 'font-size:6pt',value)
+                audited = {
+                    'padding': r'(?:0|[0-9]+(?:\.[0-9]+)?(?:pt|px))(?:\s+(?:0|[0-9]+(?:\.[0-9]+)?(?:pt|px))){0,3}',
+                    'background-color': r'#(?:ffffff|efefef|cceeff|cff0fc)',
+                    'color': r'#(?:000000|0000ff|3051f2)',
+                    'vertical-align': r'text-bottom',
+                    'display': r'inline-table',
+                }
+                for side in ('top','bottom','left','right'):
+                    audited['border-'+side] = r'[0-9]+(?:\.[0-9]+)?pt (?:solid|double) #(?:000|000000)'
+                kept = []
+                for declaration in value.split(';'):
+                    prop,sep,val = declaration.strip().partition(':')
+                    if sep and re.fullmatch(audited.get(prop.lower(),r'(?!)'),val.strip(),re.I):
+                        continue
+                    kept.append(declaration)
+                value = ';'.join(kept)
             adjusted.append((key,value))
+        a = dict(adjusted)
+        parent_reason = next((x['reason'] for x in self.context if x['reason']), None)
+        reason = parent_reason
+        if not reason:
+            if tag in {'head','script','template','noscript','ix:hidden','ix:header','svg','math','canvas','object','iframe','textarea','select'}:
+                reason = 'excluded_element:'+tag
+            elif 'hidden' in a or 'popover' in a or tag == 'summary' or (tag == 'dialog' and 'open' not in a) or (tag == 'details' and ('open' not in a or 'name' in a)):
+                reason = 'hidden_or_native_state'
+            elif not safe_style(a.get('style') or ''):
+                reason = 'unsupported_style:'+str(dict(attrs).get('style',''))
+            elif any(k in a for k in ('bgcolor','color','text')):
+                reason = 'legacy_color_attribute'
         super().handle_starttag(tag, adjusted)
+        if tag not in VOID:
+            self.context.append(dict(reason=reason, boundary_forbidden=tag in {'nav','a','header','footer'}, block_layout=block_layout))
         if self.stack and self.stack[-1][1]:
             self.omitted += 1
 
     def handle_endtag(self, tag):
-        if tag in {'div','p','tr','h1','h2','h3'}:
+        in_table = any(t == 'table' for t,_ in self.stack)
+        if (tag in {'div','p','tr','td','th','li','ul','ol','h1','h2','h3','nav','header','footer'} or (self.context and self.context[-1]['block_layout'])) and (not in_table or tag == 'tr'):
             self.flush()
+        elif in_table and tag in {'div','p','td','th'} and self.parts:
+            end = self.parts[-1][1]
+            self.parts.append((end,end,' ',False))
         super().handle_endtag(tag)
+        if tag not in VOID:
+            self.context.pop()
 
     def handle_data(self, data):
         self.tick()
-        if not self.stack or self.stack[-1][1]:
-            return
         line, col = self.getpos()
         start = self.lines[line-1]+col
         if self.source[start:start+len(data)] != data:
             raise ValueError('UNSUPPORTED: noncanonical text/entity span')
-        self.parts.append((start,start+len(data),data))
+        reason = self.context[-1]['reason'] if self.context else 'outside_document'
+        self.events.append(dict(start=start,end=start+len(data),chars=len(html.unescape(data)),reason=reason))
+        if not self.stack or self.stack[-1][1]:
+            return
+        self.parts.append((start,start+len(data),data,any(x['boundary_forbidden'] for x in self.context)))
 
     def handle_entityref(self, name):
         self.handle_data('&'+name+';')
@@ -97,7 +175,11 @@ def extract(raw):
     heads = []
     for i,b in enumerate(p.blocks):
         m = re.match(r'^Item\s+(\d{1,2}[ABC]?)\s*[.\u2014\-:]\s*(\S.*)$', b['text'], re.I)
-        if m and len(b['text']) < 220 and not b['table'] and m[1].upper() in ITEMS:
+        if m and len(b['text']) < 220 and b['heading_container'] and not b['table'] and not b['boundary_forbidden'] and m[1].upper() in ITEMS:
+            # Reject prose references and titles with trailing narrative/page numbers.
+            title = m[2].replace('\u2019', "'").lower()
+            if not re.fullmatch(TITLES[m[1].upper()],title):
+                continue
             heads.append(dict(item=m[1].upper(), block=i, text=b['text'], **ref(b['start'],b['end'])))
     coverage = {}
     for item in ITEMS:
@@ -116,9 +198,23 @@ def extract(raw):
                     row['status'] = 'UNSUPPORTED_NONADJACENT_BOUNDARY'
                 else:
                     a,b = p.blocks[h['block']]['start'],p.blocks[end['block']]['start']
-                    paragraphs = [dict(text=x['text'], **ref(x['start'],x['end']))
+                    paragraphs = [dict(text=x['text'], kind='table_row' if x['table'] else 'prose_block', **ref(x['start'],x['end']))
                                   for x in p.blocks[h['block']+1:end['block']]]
-                    row.update(status='PARTIAL', heading=h, next_heading=end,
+                    events = [e for e in p.events if a <= e['start'] < b]
+                    included = sum(e['chars'] for e in events if not e['reason'])
+                    excluded = sum(e['chars'] for e in events if e['reason'])
+                    omissions = [dict(reason=e['reason'],chars=e['chars'],**ref(e['start'],e['end'])) for e in events if e['reason'] and e['chars']]
+                    reasons = {}
+                    for e in omissions:
+                        reasons[e['reason']] = reasons.get(e['reason'],0)+e['chars']
+                    if not paragraphs or not any(any(c.isalpha() for c in x['text']) for x in paragraphs):
+                        row['status'] = 'UNSUPPORTED_EMPTY_OR_TOC'
+                        coverage[item] = row
+                        continue
+                    row.update(status='PARTIAL' if excluded else 'STATIC_TEXT_EXTRACTED', heading=h, next_heading=end,
+                               text_coverage=dict(included_chars=included,excluded_chars=excluded,source_chars=included+excluded,
+                                                  excluded_by_reason=reasons,
+                                                  table_blocks=sum(x['kind']=='table_row' for x in paragraphs)), omissions=omissions,
                                raw_range=ref(a,b), paragraphs=paragraphs,
                                reason='Static text only; exclusions and table semantics prevent completeness claim')
         coverage[item] = row

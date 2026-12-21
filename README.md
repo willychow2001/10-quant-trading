@@ -113,3 +113,7 @@ Limitations: no exchange session/holiday calendar (HK dates are simulation parti
 The one-shot collector is described in [docs/SEC-COLLECTOR.md](docs/SEC-COLLECTOR.md).
 It is separate from the M1 ledger and the M2 model runner. This change has only
 been exercised with injected offline HTTP responses; no SEC collection has run.
+Independent review corrections harden irrelevant-form filtering, index time checks,
+atomic cache recovery, redirect validation and frozen replay invariants. Live execution
+remains blocked until Gemini 4 Neon reviews the correction commit. Missing local
+timezone data and unsupported real 10-K HTML remain honest nonpassing outcomes.

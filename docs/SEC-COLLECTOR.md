@@ -5,6 +5,27 @@ owner agreement item37. Development and tests in this change are offline only.
 The coordinator must obtain Gemini 4 Neon review of the exact commit before
 the separately coordinated once-only live execution.
 
+Independent review of the first implementation requested changes. The correction
+filters unrelated forms before acceptance parsing (malformed target timestamps
+still fail closed), validates fiscal dates, accepts uppercase HTML extensions,
+and handles undecodable index HTML as TIME_UNVERIFIED without abandoning the
+remaining documents. Index timestamps must contain exactly one full local date
+and time; surrounding whitespace is allowed, embedded offsets are rejected.
+
+Cache data and metadata are each atomically replaced, data first. Readers verify
+both files, final SEC URL, retrieval timestamp and body hash; interrupted pairs
+or corrupt metadata are invalid cache entries and may be fetched again within the
+same limits. Frozen replay instead rejects missing/corrupt metadata without HTTP.
+Replay also rechecks canonical accession/source bindings, cutoff, period identity,
+six-file passing gates and nonempty 10-K evidence. Claimed cross-checked index
+acceptance must be reverified; missing timezone data makes such replay fail.
+
+No dependency has been installed to address missing IANA timezone data. In this
+Windows environment this remains a known obstacle to passing time verification.
+The conservative M2 parser also remains unchanged. Those limitations must not be
+converted into a passing real-file result. Correction review is required before
+the coordinator notifies any live execution.
+
 ## Once-only command
 
 In PowerShell, set `SEC_CONTACT_EMAIL` in the local process environment to the

@@ -1,0 +1,23 @@
+F                                                                        [100%]
+================================== FAILURES ===================================
+__________________ test_f2_bad_index_encoding_does_not_abort __________________
+
+frozen = (<tenseat.research.download.Collector object at 0x000001F75E6E81A0>, {'amendments': [], 'cutoff': '2026-12-21T00:00:00+00:00', 'downloaded_bytes': 2598, 'elapsed': 420, ...})
+
+    def test_f2_bad_index_encoding_does_not_abort(frozen):
+        c, state = frozen
+        source = state["files"][0]["index_source"]
+        key = dl.sha(source["source"].encode())
+        source["hash"] = dl.sha(b"\xa0")
+        (c.cache / (key + ".raw")).write_bytes(b"\xa0")
+        (c.cache / (key + ".json")).write_text(json.dumps(source))
+        c.state["files"] = []
+        result = c.collect()
+>       assert len(result["files"]) == 6 and result["status"] == "NOT_PASSED"
+E       assert (0 == 6)
+E        +  where 0 = len([])
+
+tests\test_download_review.py:172: AssertionError
+=========================== short test summary info ===========================
+FAILED tests/test_download_review.py::test_f2_bad_index_encoding_does_not_abort
+1 failed, 33 deselected in 1.84s

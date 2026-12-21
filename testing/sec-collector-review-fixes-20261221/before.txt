@@ -1,0 +1,733 @@
+FFFFFFFFFFFFFFFF.FFFFEFF.FFFFF.F                                         [100%]
+=================================== ERRORS ====================================
+__________ ERROR at setup of test_m1_uppercase_document[annual.HTM] ___________
+
+tmp_path = WindowsPath('C:/Users/VisMed/AppData/Local/Temp/pytest-of-VisMed/pytest-31/test_m1_uppercase_document_ann0')
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x000001BF084C5B70>
+request = <SubRequest 'frozen' for <Function test_m1_uppercase_document[annual.HTM]>>
+
+    @pytest.fixture
+    def frozen(tmp_path, monkeypatch, request):
+        import zoneinfo
+        monkeypatch.setattr(zoneinfo, "ZoneInfo", lambda _: timezone(timedelta(hours=-5)))
+        responses = []
+        body = b"<html><h1>Item 1. Business</h1><p>" + b"Invented evidence. " * 10 + b"</p></html>"
+        for _, cik, form in dl.COMPANIES:
+            data = {"filings": {"recent": dict(form=[form] * 2,
+                accessionNumber=[cik + "-26-000001", cik + "-25-000001"],
+                reportDate=["2025-12-31", "2024-12-31"],
+                acceptanceDateTime=["2026-01-02T17:00:00Z", "2025-01-02T17:00:00Z"],
+                primaryDocument=[getattr(request, "param", "annual.htm")] * 2), "files": []}}
+            responses.append(Response(body=json.dumps(data).encode()))
+            for year in (2026, 2025):
+                responses += [Response(body=body), Response(body=f'<div>Accepted</div><div>{year}-01-02 12:00:00</div>'.encode())]
+        c, _, _ = setup(tmp_path, responses)
+        state = c.collect()
+>       assert state["status"] == "PASSED"  # Only the explicitly injected test timezone.
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       AssertionError: assert 'STOPPED' == 'PASSED'
+E         
+E         - PASSED
+E         + STOPPED
+
+tests\test_download_review.py:113: AssertionError
+================================== FAILURES ===================================
+_____________________ test_f1_unrelated_blank_acceptance ______________________
+
+tmp_path = WindowsPath('C:/Users/VisMed/AppData/Local/Temp/pytest-of-VisMed/pytest-31/test_f1_unrelated_blank_accept0')
+
+    def test_f1_unrelated_blank_acceptance(tmp_path):
+        c, _, _ = setup(tmp_path, [])
+        data = dict(form=["UPLOAD", "10-K"], reportDate=["", "2025-12-31"],
+                    acceptanceDateTime=["", "2026-01-02T17:00:00Z"],
+                    accessionNumber=["", "x"], primaryDocument=["", "x.htm"])
+>       assert len(c.rows(data, {}, "10-K")) == 1
+                   ^^^^^^^^^^^^^^^^^^^^^^^^
+E       TypeError: Collector.rows() takes 3 positional arguments but 4 were given
+
+tests\test_download_review.py:16: TypeError
+__________________________ test_m2_invalid_period[] ___________________________
+
+period = ''
+
+    @pytest.mark.parametrize("period", ["", "2026-1-01", "2026-02-30"])
+    def test_m2_invalid_period(period):
+>       with pytest.raises(ValueError):
+             ^^^^^^^^^^^^^^^^^^^^^^^^^
+E       Failed: DID NOT RAISE <class 'ValueError'>
+
+tests\test_download_review.py:24: Failed
+______________________ test_m2_invalid_period[2026-1-01] ______________________
+
+period = '2026-1-01'
+
+    @pytest.mark.parametrize("period", ["", "2026-1-01", "2026-02-30"])
+    def test_m2_invalid_period(period):
+>       with pytest.raises(ValueError):
+             ^^^^^^^^^^^^^^^^^^^^^^^^^
+E       Failed: DID NOT RAISE <class 'ValueError'>
+
+tests\test_download_review.py:24: Failed
+_____________________ test_m2_invalid_period[2026-02-30] ______________________
+
+period = '2026-02-30'
+
+    @pytest.mark.parametrize("period", ["", "2026-1-01", "2026-02-30"])
+    def test_m2_invalid_period(period):
+>       with pytest.raises(ValueError):
+             ^^^^^^^^^^^^^^^^^^^^^^^^^
+E       Failed: DID NOT RAISE <class 'ValueError'>
+
+tests\test_download_review.py:24: Failed
+__________________________ test_f4_url_controls[\n] ___________________________
+
+suffix = '\n'
+
+    @pytest.mark.parametrize("suffix", ["\n", "\r\nX", "\t/b", "?", "#"])
+    def test_f4_url_controls(suffix):
+>       with pytest.raises(ValueError):
+             ^^^^^^^^^^^^^^^^^^^^^^^^^
+E       Failed: DID NOT RAISE <class 'ValueError'>
+
+tests\test_download_review.py:30: Failed
+_________________________ test_f4_url_controls[\r\nX] _________________________
+
+suffix = '\r\nX'
+
+    @pytest.mark.parametrize("suffix", ["\n", "\r\nX", "\t/b", "?", "#"])
+    def test_f4_url_controls(suffix):
+>       with pytest.raises(ValueError):
+             ^^^^^^^^^^^^^^^^^^^^^^^^^
+E       Failed: DID NOT RAISE <class 'ValueError'>
+
+tests\test_download_review.py:30: Failed
+_________________________ test_f4_url_controls[\t/b] __________________________
+
+suffix = '\t/b'
+
+    @pytest.mark.parametrize("suffix", ["\n", "\r\nX", "\t/b", "?", "#"])
+    def test_f4_url_controls(suffix):
+>       with pytest.raises(ValueError):
+             ^^^^^^^^^^^^^^^^^^^^^^^^^
+E       Failed: DID NOT RAISE <class 'ValueError'>
+
+tests\test_download_review.py:30: Failed
+___________________________ test_f4_url_controls[?] ___________________________
+
+suffix = '?'
+
+    @pytest.mark.parametrize("suffix", ["\n", "\r\nX", "\t/b", "?", "#"])
+    def test_f4_url_controls(suffix):
+>       with pytest.raises(ValueError):
+             ^^^^^^^^^^^^^^^^^^^^^^^^^
+E       Failed: DID NOT RAISE <class 'ValueError'>
+
+tests\test_download_review.py:30: Failed
+___________________________ test_f4_url_controls[#] ___________________________
+
+suffix = '#'
+
+    @pytest.mark.parametrize("suffix", ["\n", "\r\nX", "\t/b", "?", "#"])
+    def test_f4_url_controls(suffix):
+>       with pytest.raises(ValueError):
+             ^^^^^^^^^^^^^^^^^^^^^^^^^
+E       Failed: DID NOT RAISE <class 'ValueError'>
+
+tests\test_download_review.py:30: Failed
+______________________ test_f4_empty_auth[@www.sec.gov] _______________________
+
+authority = '@www.sec.gov'
+
+    @pytest.mark.parametrize("authority", ["@www.sec.gov", ":@www.sec.gov", "www.sec.gov:0443"])
+    def test_f4_empty_auth(authority):
+>       with pytest.raises(ValueError):
+             ^^^^^^^^^^^^^^^^^^^^^^^^^
+E       Failed: DID NOT RAISE <class 'ValueError'>
+
+tests\test_download_review.py:36: Failed
+______________________ test_f4_empty_auth[:@www.sec.gov] ______________________
+
+authority = ':@www.sec.gov'
+
+    @pytest.mark.parametrize("authority", ["@www.sec.gov", ":@www.sec.gov", "www.sec.gov:0443"])
+    def test_f4_empty_auth(authority):
+>       with pytest.raises(ValueError):
+             ^^^^^^^^^^^^^^^^^^^^^^^^^
+E       Failed: DID NOT RAISE <class 'ValueError'>
+
+tests\test_download_review.py:36: Failed
+____________________ test_f4_empty_auth[www.sec.gov:0443] _____________________
+
+authority = 'www.sec.gov:0443'
+
+    @pytest.mark.parametrize("authority", ["@www.sec.gov", ":@www.sec.gov", "www.sec.gov:0443"])
+    def test_f4_empty_auth(authority):
+>       with pytest.raises(ValueError):
+             ^^^^^^^^^^^^^^^^^^^^^^^^^
+E       Failed: DID NOT RAISE <class 'ValueError'>
+
+tests\test_download_review.py:36: Failed
+__________________________ test_f4_missing_location ___________________________
+
+tmp_path = WindowsPath('C:/Users/VisMed/AppData/Local/Temp/pytest-of-VisMed/pytest-31/test_f4_missing_location0')
+
+    def test_f4_missing_location(tmp_path):
+        c, clock, calls = setup(tmp_path, [Response(302)] * 6)
+        with pytest.raises(dl.Stop, match="INVALID_REDIRECT"):
+>           c.get(URL)
+
+tests\test_download_review.py:43: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = <tenseat.research.download.Collector object at 0x000001BF0833C550>
+url = 'https://www.sec.gov/Archives/test.html'
+
+    def get(self, url):
+        safe_url(url)
+        self.remaining()
+        key = sha(url.encode())
+        meta_path, raw_path = self.cache / (key + ".json"), self.cache / (key + ".raw")
+        if meta_path.exists() and raw_path.exists():
+            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+            if (meta["source"] == url and meta["status"] == 200
+                    and raw_path.stat().st_size <= self.max_bytes):
+                raw = raw_path.read_bytes()
+                if sha(raw) == meta["hash"]:
+                    return raw, meta
+        current, retries, redirects = url, 0, 0
+        while True:
+            self.remaining()
+            if self.requests >= self.max_requests:
+                raise Stop("HTTP_CAP")
+            if self.bytes >= self.max_bytes:
+                raise Stop("BYTE_CAP")
+            if self.last is not None:
+                self.wait(max(0, 30 - (self.clock() - self.last)))
+            self.last = self.clock()
+            self.requests += 1
+            self.save()
+            response = None
+            try:
+                response = self.transport(current, self.agent, min(15, self.remaining()))
+                self.remaining()
+                status = response.status
+                headers = {k.lower(): v for k, v in response.headers.items()}
+                self.state["events"].append({"url": current, "status": status})
+                if status in (403, 429):
+                    raise Stop("HTTP_" + str(status))
+                # Count bodies even on retries and redirects; never follow attachments.
+                chunks = []
+                while True:
+                    budget = self.max_bytes - self.bytes
+                    if budget <= 0:
+                        raise Stop("BYTE_CAP")
+                    chunk = response.read(min(65536, budget), min(15, self.remaining()))
+                    self.bytes += len(chunk)
+                    self.remaining()
+                    if not chunk:
+                        break
+                    chunks.append(chunk)
+                raw = b"".join(chunks)
+                if status in (301, 302, 303, 307, 308):
+                    redirects += 1
+                    if redirects > 5:
+>                       raise Stop("REDIRECT_LIMIT")
+E                       tenseat.research.download.Stop: REDIRECT_LIMIT
+
+tenseat\research\download.py:191: Stop
+
+During handling of the above exception, another exception occurred:
+
+tmp_path = WindowsPath('C:/Users/VisMed/AppData/Local/Temp/pytest-of-VisMed/pytest-31/test_f4_missing_location0')
+
+    def test_f4_missing_location(tmp_path):
+        c, clock, calls = setup(tmp_path, [Response(302)] * 6)
+>       with pytest.raises(dl.Stop, match="INVALID_REDIRECT"):
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       AssertionError: Regex pattern did not match.
+E         Expected regex: 'INVALID_REDIRECT'
+E         Actual message: 'REDIRECT_LIMIT'
+
+tests\test_download_review.py:42: AssertionError
+________________________ test_f3_bad_cache_metadata[{] ________________________
+
+tmp_path = WindowsPath('C:/Users/VisMed/AppData/Local/Temp/pytest-of-VisMed/pytest-31/test_f3_bad_cache_metadata___0')
+metadata = '{'
+
+    @pytest.mark.parametrize("metadata", ["{", "{}", "[]", '{"source":1}'])
+    def test_f3_bad_cache_metadata(tmp_path, metadata):
+        c, _, calls = setup(tmp_path, [Response(), Response(body=b"replacement")])
+        c.get(URL)
+        (c.cache / (dl.sha(URL.encode()) + ".json")).write_text(metadata)
+>       assert c.get(URL)[0] == b"replacement" and len(calls) == 2
+               ^^^^^^^^^^
+
+tests\test_download_review.py:52: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+tenseat\research\download.py:148: in get
+    meta = json.loads(meta_path.read_text(encoding="utf-8"))
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Program Files\WindowsApps\PythonSoftwareFoundation.Python.3.13_3.13.3824.0_x64__qbz5n2kfra8p0\Lib\json\__init__.py:352: in loads
+    return _default_decoder.decode(s)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Program Files\WindowsApps\PythonSoftwareFoundation.Python.3.13_3.13.3824.0_x64__qbz5n2kfra8p0\Lib\json\decoder.py:345: in decode
+    obj, end = self.raw_decode(s, idx=_w(s, 0).end())
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = <json.decoder.JSONDecoder object at 0x000001BF05A5BCB0>, s = '{', idx = 0
+
+    def raw_decode(self, s, idx=0):
+        """Decode a JSON document from ``s`` (a ``str`` beginning with
+        a JSON document) and return a 2-tuple of the Python
+        representation and the index in ``s`` where the document ended.
+    
+        This can be used to decode a JSON document from a string that may
+        have extraneous data at the end.
+    
+        """
+        try:
+>           obj, end = self.scan_once(s, idx)
+                       ^^^^^^^^^^^^^^^^^^^^^^
+E           json.decoder.JSONDecodeError: Expecting property name enclosed in double quotes: line 1 column 2 (char 1)
+
+C:\Program Files\WindowsApps\PythonSoftwareFoundation.Python.3.13_3.13.3824.0_x64__qbz5n2kfra8p0\Lib\json\decoder.py:361: JSONDecodeError
+_______________________ test_f3_bad_cache_metadata[{}] ________________________
+
+tmp_path = WindowsPath('C:/Users/VisMed/AppData/Local/Temp/pytest-of-VisMed/pytest-31/test_f3_bad_cache_metadata____0')
+metadata = '{}'
+
+    @pytest.mark.parametrize("metadata", ["{", "{}", "[]", '{"source":1}'])
+    def test_f3_bad_cache_metadata(tmp_path, metadata):
+        c, _, calls = setup(tmp_path, [Response(), Response(body=b"replacement")])
+        c.get(URL)
+        (c.cache / (dl.sha(URL.encode()) + ".json")).write_text(metadata)
+>       assert c.get(URL)[0] == b"replacement" and len(calls) == 2
+               ^^^^^^^^^^
+
+tests\test_download_review.py:52: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = <tenseat.research.download.Collector object at 0x000001BF081DA780>
+url = 'https://www.sec.gov/Archives/test.html'
+
+    def get(self, url):
+        safe_url(url)
+        self.remaining()
+        key = sha(url.encode())
+        meta_path, raw_path = self.cache / (key + ".json"), self.cache / (key + ".raw")
+        if meta_path.exists() and raw_path.exists():
+            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+>           if (meta["source"] == url and meta["status"] == 200
+                ^^^^^^^^^^^^^^
+                    and raw_path.stat().st_size <= self.max_bytes):
+E                   KeyError: 'source'
+
+tenseat\research\download.py:149: KeyError
+_______________________ test_f3_bad_cache_metadata[[]] ________________________
+
+tmp_path = WindowsPath('C:/Users/VisMed/AppData/Local/Temp/pytest-of-VisMed/pytest-31/test_f3_bad_cache_metadata____1')
+metadata = '[]'
+
+    @pytest.mark.parametrize("metadata", ["{", "{}", "[]", '{"source":1}'])
+    def test_f3_bad_cache_metadata(tmp_path, metadata):
+        c, _, calls = setup(tmp_path, [Response(), Response(body=b"replacement")])
+        c.get(URL)
+        (c.cache / (dl.sha(URL.encode()) + ".json")).write_text(metadata)
+>       assert c.get(URL)[0] == b"replacement" and len(calls) == 2
+               ^^^^^^^^^^
+
+tests\test_download_review.py:52: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = <tenseat.research.download.Collector object at 0x000001BF083C0C30>
+url = 'https://www.sec.gov/Archives/test.html'
+
+    def get(self, url):
+        safe_url(url)
+        self.remaining()
+        key = sha(url.encode())
+        meta_path, raw_path = self.cache / (key + ".json"), self.cache / (key + ".raw")
+        if meta_path.exists() and raw_path.exists():
+            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+>           if (meta["source"] == url and meta["status"] == 200
+                ^^^^^^^^^^^^^^
+                    and raw_path.stat().st_size <= self.max_bytes):
+E                   TypeError: list indices must be integers or slices, not str
+
+tenseat\research\download.py:149: TypeError
+_________________________ test_f3_atomic_commit_order _________________________
+
+tmp_path = WindowsPath('C:/Users/VisMed/AppData/Local/Temp/pytest-of-VisMed/pytest-31/test_f3_atomic_commit_order0')
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x000001BF0832E5D0>
+
+    def test_f3_atomic_commit_order(tmp_path, monkeypatch):
+        c, _, _ = setup(tmp_path, [Response()])
+        from pathlib import Path
+        original = Path.replace
+        targets = []
+    
+        def replace(path, target):
+            targets.append(target.suffix)
+            assert path.suffix == ".tmp"
+            return original(path, target)
+    
+        monkeypatch.setattr(Path, "replace", replace)
+        c.get(URL)
+>       assert targets.index(".raw") < targets.index(".json", targets.index(".raw"))
+               ^^^^^^^^^^^^^^^^^^^^^
+E       ValueError: '.raw' is not in list
+
+tests\test_download_review.py:68: ValueError
+__________________ test_f2_time_whitespace_and_invalid_bytes __________________
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x000001BF0820F2F0>
+
+    def test_f2_time_whitespace_and_invalid_bytes(monkeypatch):
+        import zoneinfo
+        monkeypatch.setattr(zoneinfo, "ZoneInfo", lambda _: timezone(timedelta(hours=-5)))
+>       assert dl.time_status(b"<div>Accepted</div><div>2026-01-02 12:00:00\n </div>", "2026-01-02T17:00:00Z") == "CROSSCHECKED_ACCEPTANCE"
+               ^^^^^^^^^^^^^^
+E       AttributeError: module 'tenseat.research.download' has no attribute 'time_status'
+
+tests\test_download_review.py:74: AttributeError
+________________________ test_m3_retry_at_cap_no_sleep ________________________
+
+tmp_path = WindowsPath('C:/Users/VisMed/AppData/Local/Temp/pytest-of-VisMed/pytest-31/test_m3_retry_at_cap_no_sleep0')
+
+    def test_m3_retry_at_cap_no_sleep(tmp_path):
+        c, clock, _ = setup(tmp_path, [Response(503)])
+        c.max_requests = 1
+        with pytest.raises(dl.Stop, match="HTTP_CAP"):
+            c.get(URL)
+>       assert clock() == 0
+E       assert 30 == 0
+E        +  where 30 = <test_download.Clock object at 0x000001BF083C8C00>()
+
+tests\test_download_review.py:85: AssertionError
+__________________________ test_m4_encoding_no_body ___________________________
+
+tmp_path = WindowsPath('C:/Users/VisMed/AppData/Local/Temp/pytest-of-VisMed/pytest-31/test_m4_encoding_no_body0')
+
+    def test_m4_encoding_no_body(tmp_path):
+        response = Response(headers={"Content-Encoding": "gzip"})
+        c, _, _ = setup(tmp_path, [response])
+        with pytest.raises(dl.Stop, match="UNSUPPORTED_ENCODING"):
+            c.get(URL)
+>       assert response.body == b"hello" and c.bytes == 0
+E       AssertionError: assert (b'' == b'hello'
+E         
+E         Use -v to get more diff)
+
+tests\test_download_review.py:93: AssertionError
+__________________ test_f5_reject_forged_replay[empty_files] __________________
+
+frozen = (<tenseat.research.download.Collector object at 0x000001BF083758B0>, {'amendments': [], 'cutoff': '2026-12-21T00:00:00+00:00', 'downloaded_bytes': 2598, 'elapsed': 420, ...})
+defect = 'empty_files'
+
+    @pytest.mark.parametrize("defect", ["empty_files", "empty_evidence", "short_evidence", "cutoff", "pit", "index_url", "index_time", "missing_metadata", "submissions_url"])
+    def test_f5_reject_forged_replay(frozen, defect):
+        c, state = frozen
+        entry = state["files"][0]
+        if defect == "empty_files":
+            state["files"] = []
+        elif defect == "empty_evidence":
+            entry["evidence"] = []
+        elif defect == "short_evidence":
+            entry["evidence"][0]["text"] = "short"
+        elif defect == "cutoff":
+            state["cutoff"] = "2000-01-01T00:00:00Z"
+        elif defect == "pit":
+            state["historical_PIT"] = True
+        elif defect == "index_url":
+            entry["index_source"] = entry["source"]
+        elif defect == "submissions_url":
+            entry["submissions_source"] = entry["source"]
+        elif defect == "missing_metadata":
+            (c.cache / (dl.sha(entry["source"]["source"].encode()) + ".json")).unlink()
+        elif defect == "index_time":
+            source = entry["index_source"]
+            key = dl.sha(source["source"].encode())
+            bad = b"<div>Accepted</div><div>2026-01-02 11:00:00</div>"
+            source["hash"] = dl.sha(bad)
+            (c.cache / (key + ".raw")).write_bytes(bad)
+            (c.cache / (key + ".json")).write_text(json.dumps(source))
+        c.path.write_text(json.dumps(state))
+>       with pytest.raises((ValueError, OSError)):
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       Failed: DID NOT RAISE any of (<class 'ValueError'>, <class 'OSError'>)
+
+tests\test_download_review.py:151: Failed
+________________ test_f5_reject_forged_replay[empty_evidence] _________________
+
+frozen = (<tenseat.research.download.Collector object at 0x000001BF08328C80>, {'amendments': [], 'cutoff': '2026-12-21T00:00:00+00:00', 'downloaded_bytes': 2598, 'elapsed': 420, ...})
+defect = 'empty_evidence'
+
+    @pytest.mark.parametrize("defect", ["empty_files", "empty_evidence", "short_evidence", "cutoff", "pit", "index_url", "index_time", "missing_metadata", "submissions_url"])
+    def test_f5_reject_forged_replay(frozen, defect):
+        c, state = frozen
+        entry = state["files"][0]
+        if defect == "empty_files":
+            state["files"] = []
+        elif defect == "empty_evidence":
+            entry["evidence"] = []
+        elif defect == "short_evidence":
+            entry["evidence"][0]["text"] = "short"
+        elif defect == "cutoff":
+            state["cutoff"] = "2000-01-01T00:00:00Z"
+        elif defect == "pit":
+            state["historical_PIT"] = True
+        elif defect == "index_url":
+            entry["index_source"] = entry["source"]
+        elif defect == "submissions_url":
+            entry["submissions_source"] = entry["source"]
+        elif defect == "missing_metadata":
+            (c.cache / (dl.sha(entry["source"]["source"].encode()) + ".json")).unlink()
+        elif defect == "index_time":
+            source = entry["index_source"]
+            key = dl.sha(source["source"].encode())
+            bad = b"<div>Accepted</div><div>2026-01-02 11:00:00</div>"
+            source["hash"] = dl.sha(bad)
+            (c.cache / (key + ".raw")).write_bytes(bad)
+            (c.cache / (key + ".json")).write_text(json.dumps(source))
+        c.path.write_text(json.dumps(state))
+>       with pytest.raises((ValueError, OSError)):
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       Failed: DID NOT RAISE any of (<class 'ValueError'>, <class 'OSError'>)
+
+tests\test_download_review.py:151: Failed
+____________________ test_f5_reject_forged_replay[cutoff] _____________________
+
+frozen = (<tenseat.research.download.Collector object at 0x000001BF080427B0>, {'amendments': [], 'cutoff': '2000-01-01T00:00:00Z', 'downloaded_bytes': 2598, 'elapsed': 420, ...})
+defect = 'cutoff'
+
+    @pytest.mark.parametrize("defect", ["empty_files", "empty_evidence", "short_evidence", "cutoff", "pit", "index_url", "index_time", "missing_metadata", "submissions_url"])
+    def test_f5_reject_forged_replay(frozen, defect):
+        c, state = frozen
+        entry = state["files"][0]
+        if defect == "empty_files":
+            state["files"] = []
+        elif defect == "empty_evidence":
+            entry["evidence"] = []
+        elif defect == "short_evidence":
+            entry["evidence"][0]["text"] = "short"
+        elif defect == "cutoff":
+            state["cutoff"] = "2000-01-01T00:00:00Z"
+        elif defect == "pit":
+            state["historical_PIT"] = True
+        elif defect == "index_url":
+            entry["index_source"] = entry["source"]
+        elif defect == "submissions_url":
+            entry["submissions_source"] = entry["source"]
+        elif defect == "missing_metadata":
+            (c.cache / (dl.sha(entry["source"]["source"].encode()) + ".json")).unlink()
+        elif defect == "index_time":
+            source = entry["index_source"]
+            key = dl.sha(source["source"].encode())
+            bad = b"<div>Accepted</div><div>2026-01-02 11:00:00</div>"
+            source["hash"] = dl.sha(bad)
+            (c.cache / (key + ".raw")).write_bytes(bad)
+            (c.cache / (key + ".json")).write_text(json.dumps(source))
+        c.path.write_text(json.dumps(state))
+>       with pytest.raises((ValueError, OSError)):
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       Failed: DID NOT RAISE any of (<class 'ValueError'>, <class 'OSError'>)
+
+tests\test_download_review.py:151: Failed
+______________________ test_f5_reject_forged_replay[pit] ______________________
+
+frozen = (<tenseat.research.download.Collector object at 0x000001BF08300210>, {'amendments': [], 'cutoff': '2026-12-21T00:00:00+00:00', 'downloaded_bytes': 2598, 'elapsed': 420, ...})
+defect = 'pit'
+
+    @pytest.mark.parametrize("defect", ["empty_files", "empty_evidence", "short_evidence", "cutoff", "pit", "index_url", "index_time", "missing_metadata", "submissions_url"])
+    def test_f5_reject_forged_replay(frozen, defect):
+        c, state = frozen
+        entry = state["files"][0]
+        if defect == "empty_files":
+            state["files"] = []
+        elif defect == "empty_evidence":
+            entry["evidence"] = []
+        elif defect == "short_evidence":
+            entry["evidence"][0]["text"] = "short"
+        elif defect == "cutoff":
+            state["cutoff"] = "2000-01-01T00:00:00Z"
+        elif defect == "pit":
+            state["historical_PIT"] = True
+        elif defect == "index_url":
+            entry["index_source"] = entry["source"]
+        elif defect == "submissions_url":
+            entry["submissions_source"] = entry["source"]
+        elif defect == "missing_metadata":
+            (c.cache / (dl.sha(entry["source"]["source"].encode()) + ".json")).unlink()
+        elif defect == "index_time":
+            source = entry["index_source"]
+            key = dl.sha(source["source"].encode())
+            bad = b"<div>Accepted</div><div>2026-01-02 11:00:00</div>"
+            source["hash"] = dl.sha(bad)
+            (c.cache / (key + ".raw")).write_bytes(bad)
+            (c.cache / (key + ".json")).write_text(json.dumps(source))
+        c.path.write_text(json.dumps(state))
+>       with pytest.raises((ValueError, OSError)):
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       Failed: DID NOT RAISE any of (<class 'ValueError'>, <class 'OSError'>)
+
+tests\test_download_review.py:151: Failed
+___________________ test_f5_reject_forged_replay[index_url] ___________________
+
+frozen = (<tenseat.research.download.Collector object at 0x000001BF08303070>, {'amendments': [], 'cutoff': '2026-12-21T00:00:00+00:00', 'downloaded_bytes': 2598, 'elapsed': 420, ...})
+defect = 'index_url'
+
+    @pytest.mark.parametrize("defect", ["empty_files", "empty_evidence", "short_evidence", "cutoff", "pit", "index_url", "index_time", "missing_metadata", "submissions_url"])
+    def test_f5_reject_forged_replay(frozen, defect):
+        c, state = frozen
+        entry = state["files"][0]
+        if defect == "empty_files":
+            state["files"] = []
+        elif defect == "empty_evidence":
+            entry["evidence"] = []
+        elif defect == "short_evidence":
+            entry["evidence"][0]["text"] = "short"
+        elif defect == "cutoff":
+            state["cutoff"] = "2000-01-01T00:00:00Z"
+        elif defect == "pit":
+            state["historical_PIT"] = True
+        elif defect == "index_url":
+            entry["index_source"] = entry["source"]
+        elif defect == "submissions_url":
+            entry["submissions_source"] = entry["source"]
+        elif defect == "missing_metadata":
+            (c.cache / (dl.sha(entry["source"]["source"].encode()) + ".json")).unlink()
+        elif defect == "index_time":
+            source = entry["index_source"]
+            key = dl.sha(source["source"].encode())
+            bad = b"<div>Accepted</div><div>2026-01-02 11:00:00</div>"
+            source["hash"] = dl.sha(bad)
+            (c.cache / (key + ".raw")).write_bytes(bad)
+            (c.cache / (key + ".json")).write_text(json.dumps(source))
+        c.path.write_text(json.dumps(state))
+>       with pytest.raises((ValueError, OSError)):
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       Failed: DID NOT RAISE any of (<class 'ValueError'>, <class 'OSError'>)
+
+tests\test_download_review.py:151: Failed
+__________________ test_f5_reject_forged_replay[index_time] ___________________
+
+frozen = (<tenseat.research.download.Collector object at 0x000001BF08303AF0>, {'amendments': [], 'cutoff': '2026-12-21T00:00:00+00:00', 'downloaded_bytes': 2598, 'elapsed': 420, ...})
+defect = 'index_time'
+
+    @pytest.mark.parametrize("defect", ["empty_files", "empty_evidence", "short_evidence", "cutoff", "pit", "index_url", "index_time", "missing_metadata", "submissions_url"])
+    def test_f5_reject_forged_replay(frozen, defect):
+        c, state = frozen
+        entry = state["files"][0]
+        if defect == "empty_files":
+            state["files"] = []
+        elif defect == "empty_evidence":
+            entry["evidence"] = []
+        elif defect == "short_evidence":
+            entry["evidence"][0]["text"] = "short"
+        elif defect == "cutoff":
+            state["cutoff"] = "2000-01-01T00:00:00Z"
+        elif defect == "pit":
+            state["historical_PIT"] = True
+        elif defect == "index_url":
+            entry["index_source"] = entry["source"]
+        elif defect == "submissions_url":
+            entry["submissions_source"] = entry["source"]
+        elif defect == "missing_metadata":
+            (c.cache / (dl.sha(entry["source"]["source"].encode()) + ".json")).unlink()
+        elif defect == "index_time":
+            source = entry["index_source"]
+            key = dl.sha(source["source"].encode())
+            bad = b"<div>Accepted</div><div>2026-01-02 11:00:00</div>"
+            source["hash"] = dl.sha(bad)
+            (c.cache / (key + ".raw")).write_bytes(bad)
+            (c.cache / (key + ".json")).write_text(json.dumps(source))
+        c.path.write_text(json.dumps(state))
+>       with pytest.raises((ValueError, OSError)):
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       Failed: DID NOT RAISE any of (<class 'ValueError'>, <class 'OSError'>)
+
+tests\test_download_review.py:151: Failed
+_______________ test_f5_reject_forged_replay[missing_metadata] ________________
+
+frozen = (<tenseat.research.download.Collector object at 0x000001BF0839D2B0>, {'amendments': [], 'cutoff': '2026-12-21T00:00:00+00:00', 'downloaded_bytes': 2598, 'elapsed': 420, ...})
+defect = 'missing_metadata'
+
+    @pytest.mark.parametrize("defect", ["empty_files", "empty_evidence", "short_evidence", "cutoff", "pit", "index_url", "index_time", "missing_metadata", "submissions_url"])
+    def test_f5_reject_forged_replay(frozen, defect):
+        c, state = frozen
+        entry = state["files"][0]
+        if defect == "empty_files":
+            state["files"] = []
+        elif defect == "empty_evidence":
+            entry["evidence"] = []
+        elif defect == "short_evidence":
+            entry["evidence"][0]["text"] = "short"
+        elif defect == "cutoff":
+            state["cutoff"] = "2000-01-01T00:00:00Z"
+        elif defect == "pit":
+            state["historical_PIT"] = True
+        elif defect == "index_url":
+            entry["index_source"] = entry["source"]
+        elif defect == "submissions_url":
+            entry["submissions_source"] = entry["source"]
+        elif defect == "missing_metadata":
+            (c.cache / (dl.sha(entry["source"]["source"].encode()) + ".json")).unlink()
+        elif defect == "index_time":
+            source = entry["index_source"]
+            key = dl.sha(source["source"].encode())
+            bad = b"<div>Accepted</div><div>2026-01-02 11:00:00</div>"
+            source["hash"] = dl.sha(bad)
+            (c.cache / (key + ".raw")).write_bytes(bad)
+            (c.cache / (key + ".json")).write_text(json.dumps(source))
+        c.path.write_text(json.dumps(state))
+>       with pytest.raises((ValueError, OSError)):
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       Failed: DID NOT RAISE any of (<class 'ValueError'>, <class 'OSError'>)
+
+tests\test_download_review.py:151: Failed
+_______________________ test_missing_timezone_explicit ________________________
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x000001BF083F7310>
+
+    def test_missing_timezone_explicit(monkeypatch):
+        import zoneinfo
+        def missing(_):
+            raise zoneinfo.ZoneInfoNotFoundError("test")
+        monkeypatch.setattr(zoneinfo, "ZoneInfo", missing)
+>       assert dl.time_status(b"<div>Accepted</div><div>2026-01-02 12:00:00</div>", "2026-01-02T17:00:00Z") == "TIME_UNVERIFIED"
+               ^^^^^^^^^^^^^^
+E       AttributeError: module 'tenseat.research.download' has no attribute 'time_status'
+
+tests\test_download_review.py:160: AttributeError
+=========================== short test summary info ===========================
+FAILED tests/test_download_review.py::test_f1_unrelated_blank_acceptance - Ty...
+FAILED tests/test_download_review.py::test_m2_invalid_period[] - Failed: DID ...
+FAILED tests/test_download_review.py::test_m2_invalid_period[2026-1-01] - Fai...
+FAILED tests/test_download_review.py::test_m2_invalid_period[2026-02-30] - Fa...
+FAILED tests/test_download_review.py::test_f4_url_controls[\n] - Failed: DID ...
+FAILED tests/test_download_review.py::test_f4_url_controls[\r\nX] - Failed: D...
+FAILED tests/test_download_review.py::test_f4_url_controls[\t/b] - Failed: DI...
+FAILED tests/test_download_review.py::test_f4_url_controls[?] - Failed: DID N...
+FAILED tests/test_download_review.py::test_f4_url_controls[#] - Failed: DID N...
+FAILED tests/test_download_review.py::test_f4_empty_auth[@www.sec.gov] - Fail...
+FAILED tests/test_download_review.py::test_f4_empty_auth[:@www.sec.gov] - Fai...
+FAILED tests/test_download_review.py::test_f4_empty_auth[www.sec.gov:0443] - ...
+FAILED tests/test_download_review.py::test_f4_missing_location - AssertionErr...
+FAILED tests/test_download_review.py::test_f3_bad_cache_metadata[{] - json.de...
+FAILED tests/test_download_review.py::test_f3_bad_cache_metadata[{}] - KeyErr...
+FAILED tests/test_download_review.py::test_f3_bad_cache_metadata[[]] - TypeEr...
+FAILED tests/test_download_review.py::test_f3_atomic_commit_order - ValueErro...
+FAILED tests/test_download_review.py::test_f2_time_whitespace_and_invalid_bytes
+FAILED tests/test_download_review.py::test_m3_retry_at_cap_no_sleep - assert ...
+FAILED tests/test_download_review.py::test_m4_encoding_no_body - AssertionErr...
+FAILED tests/test_download_review.py::test_f5_reject_forged_replay[empty_files]
+FAILED tests/test_download_review.py::test_f5_reject_forged_replay[empty_evidence]
+FAILED tests/test_download_review.py::test_f5_reject_forged_replay[cutoff] - ...
+FAILED tests/test_download_review.py::test_f5_reject_forged_replay[pit] - Fai...
+FAILED tests/test_download_review.py::test_f5_reject_forged_replay[index_url]
+FAILED tests/test_download_review.py::test_f5_reject_forged_replay[index_time]
+FAILED tests/test_download_review.py::test_f5_reject_forged_replay[missing_metadata]
+FAILED tests/test_download_review.py::test_missing_timezone_explicit - Attrib...
+ERROR tests/test_download_review.py::test_m1_uppercase_document[annual.HTM]
+28 failed, 3 passed, 1 error in 19.69s

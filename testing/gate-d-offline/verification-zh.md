@@ -1,5 +1,7 @@
 # Gate D 離線驗證
 
+後續三項 P2 已修正，最新驗證及再覆核交接見 [修正報告](review-fixes-zh.md)；下方保留原 4877ce6 階段紀錄。
+
 日期：2026-12-21。baseline main：`3bea96265a89e33a4d8158adaa37245d6cd37089`。
 分支：`feat/gate-d-subscription-offline`。實作凍結 commit：`d06e9b866c5d6840f48d2147c67301e0ab99fe71`；後續 commit 僅保存本驗證報告與測試紀錄。
 

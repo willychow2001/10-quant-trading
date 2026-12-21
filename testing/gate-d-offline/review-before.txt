@@ -1,4 +1,4 @@
-﻿FFFFFFFFFF                                                               [100%]
+FFFFFFFFFF                                                               [100%]
 ================================== FAILURES ===================================
 _ test_rejected_import_identity_replay_restart_and_conflict[100-2026-12-21T00:00:00Z-OUTPUT_LIMIT] _
 tests\test_subscription_review.py:35: in test_rejected_import_identity_replay_restart_and_conflict
@@ -20,14 +20,14 @@ _______________ test_small_cap_unknown_and_timeout_controls[1] ________________
 tests\test_subscription_review.py:57: in test_small_cap_unknown_and_timeout_controls
     assert report['seats']['gpt']['status'] == 'UNKNOWN'
 E   AssertionError: assert 'OUTPUT_LIMIT' == 'UNKNOWN'
-E     
+E
 E     - UNKNOWN
 E     + OUTPUT_LIMIT
 _______________ test_small_cap_unknown_and_timeout_controls[10] _______________
 tests\test_subscription_review.py:57: in test_small_cap_unknown_and_timeout_controls
     assert report['seats']['gpt']['status'] == 'UNKNOWN'
 E   AssertionError: assert 'OUTPUT_LIMIT' == 'UNKNOWN'
-E     
+E
 E     - UNKNOWN
 E     + OUTPUT_LIMIT
 _________ test_no_seal_or_recovery_before_intent_after_restart[seal] __________

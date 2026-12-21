@@ -2,6 +2,8 @@
 
 An **offline, invented-data-only** Python simulator. Ten synthetic seats vote on a frozen event; an independent risk gate decides whether a simulated day buy-limit order may enter. This is a test harness, not a trading recommendation, validated strategy, live data feed or trading system.
 
+M2 now adds a separate **offline SEC fixture research demo**: `python -m tenseat.research demo`. It writes only its own research database, uses fake GPT/Gemini-shaped transports and reports `REVIEW / coverage 2/10`; see [M2 scope, commands and limitations](docs/M2-OFFLINE.md). M1 commands and account behavior below are unchanged.
+
 There are no network clients, API keys, broker SDKs, real holdings, real orders, schedulers or deployment components. `FAKE` and all bundled evidence, events, votes and bars are invented. GitHub hosting of this source is separate from running the simulator.
 
 ## Reproduce

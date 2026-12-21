@@ -1,0 +1,34 @@
+{
+  "cik": "0000000001",
+  "accession": "0000000001-26-000001",
+  "document": "invented.html",
+  "url": "https://www.sec.gov/Archives/edgar/data/1/000000000126000001/invented.html",
+  "form": "10-K",
+  "period_end": "2025-09-30",
+  "fiscal_quarter": "FY",
+  "first_seen": "2026-01-06T20:00:00Z",
+  "fetched_at": "2026-01-06T20:00:01Z",
+  "archive_mode": "forward",
+  "http_status": 200,
+  "submissions_accepted": "2026-01-06T19:59:00Z",
+  "index_accepted": "2026-01-06T19:59:00Z",
+  "provenance_notice": "INVENTED LOCAL FIXTURE, not an authenticated SEC archive",
+  "time_sources": [
+    {
+      "kind": "submissions",
+      "raw": "{\"filings\": {\"recent\": {\"accessionNumber\": [\"0000000001-26-000001\"], \"acceptanceDateTime\": [\"2026-01-06T19:59:00Z\"]}}}",
+      "first_seen": "2026-01-06T20:00:00Z",
+      "fetched_at": "2026-01-06T20:00:01Z",
+      "http_status": 200,
+      "url": "https://data.sec.gov/submissions/CIK0000000001.json"
+    },
+    {
+      "kind": "index",
+      "raw": "<html><div>Accepted</div><div>2026-01-06T19:59:00Z</div></html>",
+      "first_seen": "2026-01-06T20:00:00Z",
+      "fetched_at": "2026-01-06T20:00:01Z",
+      "http_status": 200,
+      "url": "https://www.sec.gov/Archives/edgar/data/1/000000000126000001/0000000001-26-000001-index.html"
+    }
+  ]
+}

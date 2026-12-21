@@ -21,3 +21,6 @@ pythonpath = ["."]
 
 [tool.setuptools.packages.find]
 include = ["tenseat*"]
+
+[tool.setuptools.package-data]
+"tenseat.research" = ["fixtures/*.html", "fixtures/*.json"]

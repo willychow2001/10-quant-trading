@@ -1,0 +1,897 @@
+{
+  "version": "10k-static-v1",
+  "status": "PARTIAL",
+  "historical_status": "NOT_PASSED",
+  "historical_PIT": false,
+  "cutoff": "2026-12-21T08:32:15.346590+00:00",
+  "input_inventory": {
+    "run-20261221T083215346603.json": "25a9dfa364eb51ad1ea10105afdf02c38f429c9e62d22e41f7ee7a93e6adeb11",
+    "offline-summary.json": "a8faa723a874f2c4926638e0b2c64fb000f07b58178578fc3d8f501b40685c1b",
+    "verification-zh.md": "f4032b619919c87fa5eafc6b3e220c8ab95cbbf1282624e678f44457bf662e02",
+    "cache\\01fc6e40714179f4f272065965c04bd6386b791cff5e78548bcb497c26569023.json": "a0a0f48e96d0eb8f0c03b7bb96444f689db8e3e2ee2aaa0739bd05a60726fb09",
+    "cache\\01fc6e40714179f4f272065965c04bd6386b791cff5e78548bcb497c26569023.raw": "b21e40d63c97dd086bfeb95326e572d46e5674ea7fdb2799a9c1357aa0e8b532",
+    "cache\\06b8f99f1e4b6634fbbcc09e73de6b710ac397b0f69ee71376e3b3015ac1ba6d.json": "26983710595809859440f78d8e3f7828702dfeed8c0310c954b07652667816c3",
+    "cache\\06b8f99f1e4b6634fbbcc09e73de6b710ac397b0f69ee71376e3b3015ac1ba6d.raw": "fa35213e45ce580f7a119c6387dae83a84de5128491df93d9466c3d5a314c9bd",
+    "cache\\498d1ea5eed243e0876fc0622993b7b4480a89b9654eae59f2a9b7f8dcf8e87c.json": "b41327e053e917d2e44a6f4991ba863b649e8aec3688ad772001f4ce14e5fcab",
+    "cache\\498d1ea5eed243e0876fc0622993b7b4480a89b9654eae59f2a9b7f8dcf8e87c.raw": "ef0c453c22b093b052351e5228725202db95a3e7e4dbb792b5e19c9b09ecf0b2",
+    "cache\\58614811a639dc08fd39fcf3cc99d3654865d71afb5e491acee329efe4d791af.json": "8bffc9f90e2b7839484c5e3bf0774a7eb9d7807c3083820c56f40b760febcbef",
+    "cache\\58614811a639dc08fd39fcf3cc99d3654865d71afb5e491acee329efe4d791af.raw": "25737c80bbe35aec7de97c36269bb55a7e689bcd0d16bcd266a0d9b662e35d25",
+    "cache\\63b44faf5f2ed6f5c00087da89ced7e6b9023d7ceb5de1936f79bb6fe2f137df.json": "f89a4db8ff266c781cc6bb8d2636ab710576409e966eb52872cd69cca8550345",
+    "cache\\63b44faf5f2ed6f5c00087da89ced7e6b9023d7ceb5de1936f79bb6fe2f137df.raw": "94943dff8d4d51811c96d6d2b57430a0acc34f5035d7719767e71b78b2d2b444",
+    "cache\\6c1fb5108d6f22c459d2814c4debfa8f386efbf9f67335d1317d5f75040a1b03.json": "dda02b3b7f3505ac49075a1ed724f6b108486ef9d1164b067c312e8590cd1bd2",
+    "cache\\6c1fb5108d6f22c459d2814c4debfa8f386efbf9f67335d1317d5f75040a1b03.raw": "90b299ddd016f1c56e6fdee2a117cba3d615ff7a06fc6498e91b9385094f0d41",
+    "cache\\76993e28b3ba80bdc05bcb0f24d4e5377efd31a963b29887eb2e7749f9f40ff0.json": "018414390f61c987a7f4298ad8dc43a3226daeb00adaedaa24c234c4977567fa",
+    "cache\\76993e28b3ba80bdc05bcb0f24d4e5377efd31a963b29887eb2e7749f9f40ff0.raw": "526798ef8e71fe8370ca9279d158ce66f9a6302abd02a6b1165703e735775827",
+    "cache\\91bdab619e8f37da2f6228a28087881467b65241fa1febd5256d95294d4ccada.json": "c0baff1aaa707fe13414b5fbe5718971e3b2c0a3b3653f120c36dd14333e41dc",
+    "cache\\91bdab619e8f37da2f6228a28087881467b65241fa1febd5256d95294d4ccada.raw": "b7cc005b52e4d6955b75f8141117e103fd8dc0bb608ea396e86cf605f0daa5ea",
+    "cache\\9a1590d0917107a7b31cc7b82b144987885c7c2fac68bc1d8c58fc81a10e3731.json": "c0b2fd61946ee4e8c2d0d6aa18f0a427df62cd8fe46fcdc2806f1f44cf82b236",
+    "cache\\9a1590d0917107a7b31cc7b82b144987885c7c2fac68bc1d8c58fc81a10e3731.raw": "366a9dfe3584bb3adf821ceaaba4950901427e15eeab9d979da5d6ba0b806d23",
+    "cache\\9f503ce3f85c2e2000f3618be6827540f1614db801251e167f42b718d545c21d.json": "7e21fcec09387633fa57d86bc4995262a6c9a3071526f5d828e965b7b1ee32a4",
+    "cache\\9f503ce3f85c2e2000f3618be6827540f1614db801251e167f42b718d545c21d.raw": "c2db438e79ac0e6e4e77232714f7957c0f44b77e4c15d8bdc61922cef5cc6b73",
+    "cache\\a53d41094f6fb222a0d3bc9cf1c63a62a95dc3c45f5aab1f042b67b0c6c6b368.json": "af7b450e9a1ac18abd7cbece3c43ae2f01feaf79a88919aca61679af5e139126",
+    "cache\\a53d41094f6fb222a0d3bc9cf1c63a62a95dc3c45f5aab1f042b67b0c6c6b368.raw": "9966ab3cd630028809d2daf7e204344c1fafac35ab934faa7d64b6c40def07a8",
+    "cache\\adf9ae904a9c87235df6326d1dd3bd650955f8e964f9c48f98ab6d36fecd1caf.json": "4e78b271307301bffcb4025a7795a0a3adcbb7c820ee650a8b2543bc6c695c35",
+    "cache\\adf9ae904a9c87235df6326d1dd3bd650955f8e964f9c48f98ab6d36fecd1caf.raw": "13a0550a816111be4dd7754fd781b69c2cb24ef20ca3dd241fe9d467725be742",
+    "cache\\aede1b2531a3df26af20c761a4437dbf312e9bbfc0f3ad6eb28bc92324816472.json": "883f29cfed59eec7f06387d76cf49fe99d8418725304ccd7f4d1151c5c35e4e0",
+    "cache\\aede1b2531a3df26af20c761a4437dbf312e9bbfc0f3ad6eb28bc92324816472.raw": "082c6dd17b6fa93c80ff7918ac2cdb18f9a3138746f1922cd8957b61344873d4",
+    "cache\\cb2b161d2218f801e15e17ed4d42866c26ceb7e4c36fc77d7a033446c8586aee.json": "ebdfdbdc1e4db3152bc19ff408d8eda7ae4935b6fb5b801171352a9643cc0ac8",
+    "cache\\cb2b161d2218f801e15e17ed4d42866c26ceb7e4c36fc77d7a033446c8586aee.raw": "c6551d330c496dd5e50d123ba325bcf3dcea4a289622470e92fcf346b400e99d",
+    "cache\\eee208e6aa24d7ee83dcdde72df84529bc46bd7d2782061530fec08ad91a075d.json": "0569eb494091350e779cf38408b47957357f7388252de11e1be023318a845174",
+    "cache\\eee208e6aa24d7ee83dcdde72df84529bc46bd7d2782061530fec08ad91a075d.raw": "b7dcce6f7a8bd870d56fb57bcb9db65f029a10119ba9395a7b5bb3f8b4e8cd9c"
+  },
+  "limitations": [
+    "Conservative CSS exclusions; omitted subtrees are not recovered.",
+    "Tables are flattened text only; no cell relationships, XBRL numbers or accounting comparability.",
+    "Cross references are not resolved; page headers may remain; block boundaries are HTML blocks, not semantic paragraphs.",
+    "Text changes are not financial conclusions or investment advice. Historical PIT is not established."
+  ],
+  "timezone_hashes": [
+    "d7f2206b3a45989fc9ad63d558922532fa7352280d5f87176bf1db79cb1d1fa9"
+  ],
+  "files": [
+    {
+      "company": "Apple",
+      "reportDate": "2026-09-26",
+      "accessionNumber": "0000320193-26-000026",
+      "cik": "320193",
+      "time_status": "CROSSCHECKED_ACCEPTANCE",
+      "source_sha256": "25737c80bbe35aec7de97c36269bb55a7e689bcd0d16bcd266a0d9b662e35d25",
+      "bytes": 1650117,
+      "normalization": "html-entities-whitespace-v1",
+      "omitted_nodes": 13709,
+      "coverage": {
+        "1": "PARTIAL",
+        "1A": "PARTIAL",
+        "1B": "PARTIAL",
+        "1C": "PARTIAL",
+        "2": "PARTIAL",
+        "3": "PARTIAL",
+        "4": "PARTIAL",
+        "5": "PARTIAL",
+        "6": "PARTIAL",
+        "7": "PARTIAL",
+        "7A": "PARTIAL",
+        "8": "PARTIAL",
+        "9": "PARTIAL",
+        "9A": "PARTIAL",
+        "9B": "PARTIAL",
+        "9C": "PARTIAL",
+        "10": "PARTIAL",
+        "11": "PARTIAL",
+        "12": "PARTIAL",
+        "13": "PARTIAL",
+        "14": "PARTIAL",
+        "15": "PARTIAL",
+        "16": "UNSUPPORTED_NO_END_BOUNDARY"
+      },
+      "paragraph_counts": {
+        "1": 53,
+        "1A": 122,
+        "1B": 1,
+        "1C": 4,
+        "2": 1,
+        "3": 8,
+        "4": 2,
+        "5": 7,
+        "6": 0,
+        "7": 79,
+        "7A": 7,
+        "8": 197,
+        "9": 1,
+        "9A": 9,
+        "9B": 2,
+        "9C": 2,
+        "10": 1,
+        "11": 1,
+        "12": 1,
+        "13": 1,
+        "14": 2,
+        "15": 5,
+        "16": 0
+      },
+      "focus_evidence": {
+        "1": {
+          "heading": {
+            "item": "1",
+            "block": 43,
+            "text": "Item 1. Business",
+            "byte_start": 163289,
+            "byte_end": 163328,
+            "sha256": "8719f4c110bf5950085233c1d282e67b9c2b003fbcac5b96edfddf00b4b97e33"
+          },
+          "next_heading": {
+            "item": "1A",
+            "block": 97,
+            "text": "Item 1A. Risk Factors",
+            "byte_start": 207711,
+            "byte_end": 207755,
+            "sha256": "2a089d45f60a7056c3aca7b57631362e727bf7dc184233e9199ea928e1b24144"
+          },
+          "raw_range": {
+            "byte_start": 163289,
+            "byte_end": 207711,
+            "sha256": "dbf406f9945eb29529b70426a8112fe4c531c0712db298093d6c6ad9c4e7abe2"
+          }
+        },
+        "1A": {
+          "heading": {
+            "item": "1A",
+            "block": 97,
+            "text": "Item 1A. Risk Factors",
+            "byte_start": 207711,
+            "byte_end": 207755,
+            "sha256": "2a089d45f60a7056c3aca7b57631362e727bf7dc184233e9199ea928e1b24144"
+          },
+          "next_heading": {
+            "item": "1B",
+            "block": 220,
+            "text": "Item 1B. Unresolved Staff Comments",
+            "byte_start": 324738,
+            "byte_end": 324795,
+            "sha256": "9a795a280fe0831e04a34b1e4fb4a505704d68cec9f8ca800efa45ed29d66d05"
+          },
+          "raw_range": {
+            "byte_start": 207711,
+            "byte_end": 324738,
+            "sha256": "ef7f829f622da4f6e01881949767c99b83fe9988eb1de111c17f2a90c72f0280"
+          }
+        },
+        "7": {
+          "heading": {
+            "item": "7",
+            "block": 250,
+            "text": "Item 7. Management ’ s Discussion and Analysis of Financial Condition and Results of Operations",
+            "byte_start": 378143,
+            "byte_end": 378265,
+            "sha256": "b1c5bac996983b741003914f17753078aab2cd1aa717d22180ed15d48e8fbe6a"
+          },
+          "next_heading": {
+            "item": "7A",
+            "block": 330,
+            "text": "Item 7A. Quantitative and Qualitative Disclosures About Market Risk",
+            "byte_start": 494363,
+            "byte_end": 494453,
+            "sha256": "f5f2124b8f54db54ffd280f158676ad6d9513bbc322277e421ad8558522724b2"
+          },
+          "raw_range": {
+            "byte_start": 378143,
+            "byte_end": 494363,
+            "sha256": "74ba8833654e78eca34fdfb1a920c7b783998e18c5eb24ef2968ae0d9808e2a1"
+          }
+        },
+        "7A": {
+          "heading": {
+            "item": "7A",
+            "block": 330,
+            "text": "Item 7A. Quantitative and Qualitative Disclosures About Market Risk",
+            "byte_start": 494363,
+            "byte_end": 494453,
+            "sha256": "f5f2124b8f54db54ffd280f158676ad6d9513bbc322277e421ad8558522724b2"
+          },
+          "next_heading": {
+            "item": "8",
+            "block": 338,
+            "text": "Item 8. Financial Statements and Supplementary Data",
+            "byte_start": 505915,
+            "byte_end": 505989,
+            "sha256": "db30b5e0e373d389d0d561b2cc812639c887fa2395c3e66508c30f96dd05ac3a"
+          },
+          "raw_range": {
+            "byte_start": 494363,
+            "byte_end": 505915,
+            "sha256": "24c2e0017f4272380605fb46f9ad16dae16cb612a3f6081e1a6d36999c81a62e"
+          }
+        },
+        "8": {
+          "heading": {
+            "item": "8",
+            "block": 338,
+            "text": "Item 8. Financial Statements and Supplementary Data",
+            "byte_start": 505915,
+            "byte_end": 505989,
+            "sha256": "db30b5e0e373d389d0d561b2cc812639c887fa2395c3e66508c30f96dd05ac3a"
+          },
+          "next_heading": {
+            "item": "9",
+            "block": 536,
+            "text": "Item 9. Changes in and Disagreements with Accountants on Accounting and Financial Disclosure",
+            "byte_start": 1491541,
+            "byte_end": 1491656,
+            "sha256": "674f2658bc6d376f6b58a9e733e881239acc3b0eb8d182dc6795c29a591d25ea"
+          },
+          "raw_range": {
+            "byte_start": 505915,
+            "byte_end": 1491541,
+            "sha256": "ad8b0e72f10b55a4e32a58221399c1cd1b982c22a03b2914726ef3ed8ee2c161"
+          }
+        }
+      }
+    },
+    {
+      "company": "Apple",
+      "reportDate": "2025-09-27",
+      "accessionNumber": "0000320193-25-000079",
+      "cik": "320193",
+      "time_status": "CROSSCHECKED_ACCEPTANCE",
+      "source_sha256": "366a9dfe3584bb3adf821ceaaba4950901427e15eeab9d979da5d6ba0b806d23",
+      "bytes": 1520322,
+      "normalization": "html-entities-whitespace-v1",
+      "omitted_nodes": 12895,
+      "coverage": {
+        "1": "PARTIAL",
+        "1A": "PARTIAL",
+        "1B": "PARTIAL",
+        "1C": "PARTIAL",
+        "2": "PARTIAL",
+        "3": "PARTIAL",
+        "4": "PARTIAL",
+        "5": "PARTIAL",
+        "6": "PARTIAL",
+        "7": "PARTIAL",
+        "7A": "PARTIAL",
+        "8": "PARTIAL",
+        "9": "PARTIAL",
+        "9A": "PARTIAL",
+        "9B": "PARTIAL",
+        "9C": "PARTIAL",
+        "10": "PARTIAL",
+        "11": "PARTIAL",
+        "12": "PARTIAL",
+        "13": "PARTIAL",
+        "14": "PARTIAL",
+        "15": "PARTIAL",
+        "16": "UNSUPPORTED_NO_END_BOUNDARY"
+      },
+      "paragraph_counts": {
+        "1": 52,
+        "1A": 106,
+        "1B": 1,
+        "1C": 4,
+        "2": 1,
+        "3": 8,
+        "4": 2,
+        "5": 7,
+        "6": 0,
+        "7": 86,
+        "7A": 7,
+        "8": 186,
+        "9": 1,
+        "9A": 9,
+        "9B": 3,
+        "9C": 2,
+        "10": 1,
+        "11": 1,
+        "12": 1,
+        "13": 1,
+        "14": 2,
+        "15": 5,
+        "16": 0
+      },
+      "focus_evidence": {
+        "1": {
+          "heading": {
+            "item": "1",
+            "block": 43,
+            "text": "Item 1. Business",
+            "byte_start": 163137,
+            "byte_end": 163176,
+            "sha256": "8719f4c110bf5950085233c1d282e67b9c2b003fbcac5b96edfddf00b4b97e33"
+          },
+          "next_heading": {
+            "item": "1A",
+            "block": 96,
+            "text": "Item 1A. Risk Factors",
+            "byte_start": 201696,
+            "byte_end": 201740,
+            "sha256": "2a089d45f60a7056c3aca7b57631362e727bf7dc184233e9199ea928e1b24144"
+          },
+          "raw_range": {
+            "byte_start": 163137,
+            "byte_end": 201696,
+            "sha256": "4a5ae98b57503eb7a3f658b47e3e9351885c93c76b651f00ef0cfe58a8fec8d9"
+          }
+        },
+        "1A": {
+          "heading": {
+            "item": "1A",
+            "block": 96,
+            "text": "Item 1A. Risk Factors",
+            "byte_start": 201696,
+            "byte_end": 201740,
+            "sha256": "2a089d45f60a7056c3aca7b57631362e727bf7dc184233e9199ea928e1b24144"
+          },
+          "next_heading": {
+            "item": "1B",
+            "block": 203,
+            "text": "Item 1B. Unresolved Staff Comments",
+            "byte_start": 296152,
+            "byte_end": 296209,
+            "sha256": "9a795a280fe0831e04a34b1e4fb4a505704d68cec9f8ca800efa45ed29d66d05"
+          },
+          "raw_range": {
+            "byte_start": 201696,
+            "byte_end": 296152,
+            "sha256": "9f1fd983ba12868fb73ec754696e2d14a5628d2b184bf1d5e87285488a2731f9"
+          }
+        },
+        "7": {
+          "heading": {
+            "item": "7",
+            "block": 233,
+            "text": "Item 7. Management ’ s Discussion and Analysis of Financial Condition and Results of Operations",
+            "byte_start": 345948,
+            "byte_end": 346070,
+            "sha256": "b1c5bac996983b741003914f17753078aab2cd1aa717d22180ed15d48e8fbe6a"
+          },
+          "next_heading": {
+            "item": "7A",
+            "block": 320,
+            "text": "Item 7A. Quantitative and Qualitative Disclosures About Market Risk",
+            "byte_start": 463910,
+            "byte_end": 464000,
+            "sha256": "f5f2124b8f54db54ffd280f158676ad6d9513bbc322277e421ad8558522724b2"
+          },
+          "raw_range": {
+            "byte_start": 345948,
+            "byte_end": 463910,
+            "sha256": "a1fab931b98d054d42fe49d60b52b325c2e58d084aa3a1a3d772920e4ab6da24"
+          }
+        },
+        "7A": {
+          "heading": {
+            "item": "7A",
+            "block": 320,
+            "text": "Item 7A. Quantitative and Qualitative Disclosures About Market Risk",
+            "byte_start": 463910,
+            "byte_end": 464000,
+            "sha256": "f5f2124b8f54db54ffd280f158676ad6d9513bbc322277e421ad8558522724b2"
+          },
+          "next_heading": {
+            "item": "8",
+            "block": 328,
+            "text": "Item 8. Financial Statements and Supplementary Data",
+            "byte_start": 475252,
+            "byte_end": 475326,
+            "sha256": "db30b5e0e373d389d0d561b2cc812639c887fa2395c3e66508c30f96dd05ac3a"
+          },
+          "raw_range": {
+            "byte_start": 463910,
+            "byte_end": 475252,
+            "sha256": "f90ef0bb188f024b0e28c2e195edf1a8b650cb993240a1f157025697e924d410"
+          }
+        },
+        "8": {
+          "heading": {
+            "item": "8",
+            "block": 328,
+            "text": "Item 8. Financial Statements and Supplementary Data",
+            "byte_start": 475252,
+            "byte_end": 475326,
+            "sha256": "db30b5e0e373d389d0d561b2cc812639c887fa2395c3e66508c30f96dd05ac3a"
+          },
+          "next_heading": {
+            "item": "9",
+            "block": 515,
+            "text": "Item 9. Changes in and Disagreements with Accountants on Accounting and Financial Disclosure",
+            "byte_start": 1365333,
+            "byte_end": 1365448,
+            "sha256": "674f2658bc6d376f6b58a9e733e881239acc3b0eb8d182dc6795c29a591d25ea"
+          },
+          "raw_range": {
+            "byte_start": 475252,
+            "byte_end": 1365333,
+            "sha256": "21d52979eb702e471d60d186bfa45cd17058f2af4ad9e1bd95023aa992558d74"
+          }
+        }
+      }
+    },
+    {
+      "company": "Bloom Energy",
+      "reportDate": "2025-12-31",
+      "accessionNumber": "0001628280-26-006516",
+      "cik": "1664703",
+      "time_status": "CROSSCHECKED_ACCEPTANCE",
+      "source_sha256": "c6551d330c496dd5e50d123ba325bcf3dcea4a289622470e92fcf346b400e99d",
+      "bytes": 3510153,
+      "normalization": "html-entities-whitespace-v1",
+      "omitted_nodes": 28420,
+      "coverage": {
+        "1": "PARTIAL",
+        "1A": "PARTIAL",
+        "1B": "PARTIAL",
+        "1C": "PARTIAL",
+        "2": "PARTIAL",
+        "3": "PARTIAL",
+        "4": "PARTIAL",
+        "5": "PARTIAL",
+        "6": "PARTIAL",
+        "7": "PARTIAL",
+        "7A": "PARTIAL",
+        "8": "PARTIAL",
+        "9": "PARTIAL",
+        "9A": "PARTIAL",
+        "9B": "PARTIAL",
+        "9C": "PARTIAL",
+        "10": "PARTIAL",
+        "11": "PARTIAL",
+        "12": "PARTIAL",
+        "13": "PARTIAL",
+        "14": "PARTIAL",
+        "15": "PARTIAL",
+        "16": "UNSUPPORTED_NO_END_BOUNDARY"
+      },
+      "paragraph_counts": {
+        "1": 147,
+        "1A": 222,
+        "1B": 1,
+        "1C": 12,
+        "2": 4,
+        "3": 1,
+        "4": 2,
+        "5": 9,
+        "6": 0,
+        "7": 238,
+        "7A": 13,
+        "8": 632,
+        "9": 1,
+        "9A": 13,
+        "9B": 6,
+        "9C": 2,
+        "10": 1,
+        "11": 1,
+        "12": 1,
+        "13": 1,
+        "14": 2,
+        "15": 9,
+        "16": 0
+      },
+      "focus_evidence": {
+        "1": {
+          "heading": {
+            "item": "1",
+            "block": 39,
+            "text": "ITEM 1 — BUSINESS",
+            "byte_start": 379402,
+            "byte_end": 379423,
+            "sha256": "ef20298162e444e40e2866b1100712b54fbe4e3c09f7eea2053839ac74719d32"
+          },
+          "next_heading": {
+            "item": "1A",
+            "block": 187,
+            "text": "ITEM 1A — RISK FACTORS",
+            "byte_start": 527564,
+            "byte_end": 527590,
+            "sha256": "ff7eccc7fa388529fee74563d26390d918c6f80dcccd0f944baed780d18cbc2c"
+          },
+          "raw_range": {
+            "byte_start": 379402,
+            "byte_end": 527564,
+            "sha256": "0f1407339787f34a5aa48dee8184831b8cf2cbad6ed272029207e3a0fdbb9df2"
+          }
+        },
+        "1A": {
+          "heading": {
+            "item": "1A",
+            "block": 187,
+            "text": "ITEM 1A — RISK FACTORS",
+            "byte_start": 527564,
+            "byte_end": 527590,
+            "sha256": "ff7eccc7fa388529fee74563d26390d918c6f80dcccd0f944baed780d18cbc2c"
+          },
+          "next_heading": {
+            "item": "1B",
+            "block": 410,
+            "text": "ITEM 1B — UNRESOLVED STAFF COMMENTS",
+            "byte_start": 817328,
+            "byte_end": 817367,
+            "sha256": "7ced25814d70f27413a78cd6372b9614c2842436f45c3794c1195976a9d2e172"
+          },
+          "raw_range": {
+            "byte_start": 527564,
+            "byte_end": 817328,
+            "sha256": "33f0123a051045d510c49c8ca944f873f1579f88e9796ed79b53a730249f74ea"
+          }
+        },
+        "7": {
+          "heading": {
+            "item": "7",
+            "block": 446,
+            "text": "ITEM 7 — MANAGEMENT ’ S DISCUSSION AND ANALYSIS OF FINANCIAL CONDITION AND RESULTS OF",
+            "byte_start": 882231,
+            "byte_end": 882325,
+            "sha256": "aaa0abade9e5b10db7b874d8aed74d4cd227c2357b77872d10d0dff2e0d752bf"
+          },
+          "next_heading": {
+            "item": "7A",
+            "block": 685,
+            "text": "ITEM 7A — QUANTITATIVE AND QUALITATIVE DISCLOSURES ABOUT MARKET RISK",
+            "byte_start": 1233519,
+            "byte_end": 1233591,
+            "sha256": "4c399950a85f709e733df7a41f334c177cf76b747ada22d3ba49a4139f5ffb7d"
+          },
+          "raw_range": {
+            "byte_start": 882231,
+            "byte_end": 1233519,
+            "sha256": "ced282043fc64f366053245ec903ca95edd4be7b66097c36609085ef3733625a"
+          }
+        },
+        "7A": {
+          "heading": {
+            "item": "7A",
+            "block": 685,
+            "text": "ITEM 7A — QUANTITATIVE AND QUALITATIVE DISCLOSURES ABOUT MARKET RISK",
+            "byte_start": 1233519,
+            "byte_end": 1233591,
+            "sha256": "4c399950a85f709e733df7a41f334c177cf76b747ada22d3ba49a4139f5ffb7d"
+          },
+          "next_heading": {
+            "item": "8",
+            "block": 699,
+            "text": "ITEM 8 — FINANCIAL STATEMENTS AND SUPPLEMENTARY DATA",
+            "byte_start": 1243427,
+            "byte_end": 1243483,
+            "sha256": "1705d53f24d991ac9fcf242167779acba6e7752775591b56f82c6cf4b47f5bb2"
+          },
+          "raw_range": {
+            "byte_start": 1233519,
+            "byte_end": 1243427,
+            "sha256": "8a07ffcd1170a021b471075d61473b26d2783cb4e24924197de6c9b30b8aad35"
+          }
+        },
+        "8": {
+          "heading": {
+            "item": "8",
+            "block": 699,
+            "text": "ITEM 8 — FINANCIAL STATEMENTS AND SUPPLEMENTARY DATA",
+            "byte_start": 1243427,
+            "byte_end": 1243483,
+            "sha256": "1705d53f24d991ac9fcf242167779acba6e7752775591b56f82c6cf4b47f5bb2"
+          },
+          "next_heading": {
+            "item": "9",
+            "block": 1332,
+            "text": "ITEM 9 — CHANGES IN AND DISAGREEMENTS WITH ACCOUNTANTS ON ACCOUNTING AND FINANCIAL DISCLOSURE",
+            "byte_start": 3331157,
+            "byte_end": 3331254,
+            "sha256": "d5b517d5ce73e2e97be49ff5ccd576fe98540dc78565dbfa5e7a49b34afdf251"
+          },
+          "raw_range": {
+            "byte_start": 1243427,
+            "byte_end": 3331157,
+            "sha256": "5c542cf88faec82a2f5d7fef5e71249c118e2be08b79e717037737ab97e58b78"
+          }
+        }
+      }
+    },
+    {
+      "company": "Bloom Energy",
+      "reportDate": "2024-12-31",
+      "accessionNumber": "0001628280-25-008747",
+      "cik": "1664703",
+      "time_status": "CROSSCHECKED_ACCEPTANCE",
+      "source_sha256": "fa35213e45ce580f7a119c6387dae83a84de5128491df93d9466c3d5a314c9bd",
+      "bytes": 3228900,
+      "normalization": "html-entities-whitespace-v1",
+      "omitted_nodes": 25475,
+      "coverage": {
+        "1": "PARTIAL",
+        "1A": "PARTIAL",
+        "1B": "PARTIAL",
+        "1C": "PARTIAL",
+        "2": "PARTIAL",
+        "3": "PARTIAL",
+        "4": "PARTIAL",
+        "5": "PARTIAL",
+        "6": "PARTIAL",
+        "7": "PARTIAL",
+        "7A": "PARTIAL",
+        "8": "PARTIAL",
+        "9": "PARTIAL",
+        "9A": "PARTIAL",
+        "9B": "PARTIAL",
+        "9C": "PARTIAL",
+        "10": "PARTIAL",
+        "11": "PARTIAL",
+        "12": "PARTIAL",
+        "13": "PARTIAL",
+        "14": "PARTIAL",
+        "15": "PARTIAL",
+        "16": "UNSUPPORTED_NO_END_BOUNDARY"
+      },
+      "paragraph_counts": {
+        "1": 116,
+        "1A": 206,
+        "1B": 1,
+        "1C": 11,
+        "2": 4,
+        "3": 1,
+        "4": 2,
+        "5": 9,
+        "6": 0,
+        "7": 237,
+        "7A": 14,
+        "8": 592,
+        "9": 1,
+        "9A": 13,
+        "9B": 3,
+        "9C": 2,
+        "10": 4,
+        "11": 1,
+        "12": 1,
+        "13": 1,
+        "14": 2,
+        "15": 9,
+        "16": 0
+      },
+      "focus_evidence": {
+        "1": {
+          "heading": {
+            "item": "1",
+            "block": 39,
+            "text": "ITEM 1 — BUSINESS",
+            "byte_start": 356638,
+            "byte_end": 356661,
+            "sha256": "00c027be45ab02a4bfa73445d6fa167bb169c565ededee320a2be69622228103"
+          },
+          "next_heading": {
+            "item": "1A",
+            "block": 156,
+            "text": "ITEM 1A — RISK FACTORS",
+            "byte_start": 485736,
+            "byte_end": 485764,
+            "sha256": "a699760e4d34a032f4a3168d8fc9558cd88941c563eafd61c1774eebbd124dd6"
+          },
+          "raw_range": {
+            "byte_start": 356638,
+            "byte_end": 485736,
+            "sha256": "9b3aa035123768e6935de62b3290442852e5ad3c4fff47e04d50bf7eb9572131"
+          }
+        },
+        "1A": {
+          "heading": {
+            "item": "1A",
+            "block": 156,
+            "text": "ITEM 1A — RISK FACTORS",
+            "byte_start": 485736,
+            "byte_end": 485764,
+            "sha256": "a699760e4d34a032f4a3168d8fc9558cd88941c563eafd61c1774eebbd124dd6"
+          },
+          "next_heading": {
+            "item": "1B",
+            "block": 363,
+            "text": "ITEM 1B — UNRESOLVED STAFF COMMENTS",
+            "byte_start": 755492,
+            "byte_end": 755533,
+            "sha256": "107241a7f63b829a5124065d50f18b915386e725c34898a033b126153b729da4"
+          },
+          "raw_range": {
+            "byte_start": 485736,
+            "byte_end": 755492,
+            "sha256": "fd1fe5039413e59e42938d0e2bcd61aa760b64ef0f0ee113645d5c629a24cffc"
+          }
+        },
+        "7": {
+          "heading": {
+            "item": "7",
+            "block": 398,
+            "text": "ITEM 7 — MANAGEMENT ’ S DISCUSSION AND ANALYSIS OF FINANCIAL CONDITION AND RESULTS OF",
+            "byte_start": 821048,
+            "byte_end": 821144,
+            "sha256": "fc5007143fef1ffab14b29b0cdab7df66cb0bcb77d7157aaae6308c901a81586"
+          },
+          "next_heading": {
+            "item": "7A",
+            "block": 636,
+            "text": "ITEM 7A — QUANTITATIVE AND QUALITATIVE DISCLOSURES ABOUT MARKET RISK",
+            "byte_start": 1192145,
+            "byte_end": 1192219,
+            "sha256": "694e87de96e93464b23cc8ea1bbb7d0fe2d099b5fcf72c9ffbe054e583ed4b0c"
+          },
+          "raw_range": {
+            "byte_start": 821048,
+            "byte_end": 1192145,
+            "sha256": "e722428d981d85376bb79abdf2ca70ca3a6e88e3b18d504f4b1f58f3376def88"
+          }
+        },
+        "7A": {
+          "heading": {
+            "item": "7A",
+            "block": 636,
+            "text": "ITEM 7A — QUANTITATIVE AND QUALITATIVE DISCLOSURES ABOUT MARKET RISK",
+            "byte_start": 1192145,
+            "byte_end": 1192219,
+            "sha256": "694e87de96e93464b23cc8ea1bbb7d0fe2d099b5fcf72c9ffbe054e583ed4b0c"
+          },
+          "next_heading": {
+            "item": "8",
+            "block": 651,
+            "text": "ITEM 8 — FINANCIAL STATEMENTS AND SUPPLEMENTARY DATA",
+            "byte_start": 1203413,
+            "byte_end": 1203471,
+            "sha256": "6bf74e11fc942d57eff26585dfd2c98312d5be682ae6645509a08836662305a1"
+          },
+          "raw_range": {
+            "byte_start": 1192145,
+            "byte_end": 1203413,
+            "sha256": "b74164b4a8543d2c9f5c1952cae514b62ddc31022e87913609f13b68a5d62014"
+          }
+        },
+        "8": {
+          "heading": {
+            "item": "8",
+            "block": 651,
+            "text": "ITEM 8 — FINANCIAL STATEMENTS AND SUPPLEMENTARY DATA",
+            "byte_start": 1203413,
+            "byte_end": 1203471,
+            "sha256": "6bf74e11fc942d57eff26585dfd2c98312d5be682ae6645509a08836662305a1"
+          },
+          "next_heading": {
+            "item": "9",
+            "block": 1244,
+            "text": "ITEM 9 — CHANGES IN AND DISAGREEMENTS WITH ACCOUNTANTS ON ACCOUNTING AND FINANCIAL DISCLOSURE",
+            "byte_start": 3038982,
+            "byte_end": 3039081,
+            "sha256": "a82228c54e3af8f5c5942e7fcd38c0e9bd8ad9b7cc758d860b7090dbb1fb37b2"
+          },
+          "raw_range": {
+            "byte_start": 1203413,
+            "byte_end": 3038982,
+            "sha256": "bc9e8d8fa104af1a5eb3b39decf9c2ecb1004e6f9f0f76dd0973e598acd2aa24"
+          }
+        }
+      }
+    }
+  ],
+  "diffs": [
+    {
+      "company": "Apple",
+      "item": "1",
+      "old_accession": "0000320193-25-000079",
+      "new_accession": "0000320193-26-000026",
+      "status": "TEXT_DIFF_COMPLETE",
+      "change_counts": {
+        "modified": 9,
+        "added": 1
+      },
+      "old_blocks": 15,
+      "new_blocks": 16
+    },
+    {
+      "company": "Apple",
+      "item": "1A",
+      "old_accession": "0000320193-25-000079",
+      "new_accession": "0000320193-26-000026",
+      "status": "TEXT_DIFF_COMPLETE",
+      "change_counts": {
+        "modified": 23
+      },
+      "old_blocks": 66,
+      "new_blocks": 82
+    },
+    {
+      "company": "Apple",
+      "item": "7",
+      "old_accession": "0000320193-25-000079",
+      "new_accession": "0000320193-26-000026",
+      "status": "TEXT_DIFF_COMPLETE",
+      "change_counts": {
+        "modified": 32,
+        "deleted": 1
+      },
+      "old_blocks": 48,
+      "new_blocks": 41
+    },
+    {
+      "company": "Apple",
+      "item": "7A",
+      "old_accession": "0000320193-25-000079",
+      "new_accession": "0000320193-26-000026",
+      "status": "TEXT_DIFF_COMPLETE",
+      "change_counts": {
+        "modified": 2
+      },
+      "old_blocks": 2,
+      "new_blocks": 2
+    },
+    {
+      "company": "Apple",
+      "item": "8",
+      "old_accession": "0000320193-25-000079",
+      "new_accession": "0000320193-26-000026",
+      "status": "TEXT_DIFF_COMPLETE",
+      "change_counts": {
+        "modified": 32,
+        "added": 2
+      },
+      "old_blocks": 66,
+      "new_blocks": 77
+    },
+    {
+      "company": "Bloom Energy",
+      "item": "1",
+      "old_accession": "0001628280-25-008747",
+      "new_accession": "0001628280-26-006516",
+      "status": "TEXT_DIFF_COMPLETE",
+      "change_counts": {
+        "modified": 20,
+        "deleted": 1,
+        "added": 1
+      },
+      "old_blocks": 76,
+      "new_blocks": 107
+    },
+    {
+      "company": "Bloom Energy",
+      "item": "1A",
+      "old_accession": "0001628280-25-008747",
+      "new_accession": "0001628280-26-006516",
+      "status": "TEXT_DIFF_COMPLETE",
+      "change_counts": {
+        "modified": 42,
+        "added": 2
+      },
+      "old_blocks": 102,
+      "new_blocks": 118
+    },
+    {
+      "company": "Bloom Energy",
+      "item": "7",
+      "old_accession": "0001628280-25-008747",
+      "new_accession": "0001628280-26-006516",
+      "status": "TEXT_DIFF_COMPLETE",
+      "change_counts": {
+        "modified": 50,
+        "deleted": 2,
+        "added": 1
+      },
+      "old_blocks": 162,
+      "new_blocks": 163
+    },
+    {
+      "company": "Bloom Energy",
+      "item": "7A",
+      "old_accession": "0001628280-25-008747",
+      "new_accession": "0001628280-26-006516",
+      "status": "TEXT_DIFF_COMPLETE",
+      "change_counts": {
+        "modified": 4
+      },
+      "old_blocks": 5,
+      "new_blocks": 4
+    },
+    {
+      "company": "Bloom Energy",
+      "item": "8",
+      "old_accession": "0001628280-25-008747",
+      "new_accession": "0001628280-26-006516",
+      "status": "TEXT_DIFF_COMPLETE",
+      "change_counts": {
+        "modified": 98,
+        "added": 9,
+        "deleted": 4
+      },
+      "old_blocks": 360,
+      "new_blocks": 400
+    }
+  ]
+}

@@ -118,3 +118,15 @@ static-source excerpts for four 10-Ks; Nokia 20-F remains unsupported. This does
 not represent a new online collection, complete Item parsing, historical PIT or
 browser visibility after scripts run. See the versioned reports under `testing`;
 the native HTML hiding correction still requires independent review.
+
+### Offline static 10-K sections and period text diff
+
+Run only against the saved collector manifest; no download or dependency installation is required:
+
+```powershell
+$env:PYTHONTZPATH='C:/Users/VisMed/miniconda3/pkgs/tzdata-2025b-h04d1e81_0/share/zoneinfo'
+.venv/Scripts/python -m tenseat.research.sections .sec-local/run-20261221T083215346603.json .sec-local/derivations/sections-v1-new.json
+.venv/Scripts/python -m pytest -q tests/test_sections.py
+```
+
+Choose a new output name each time. Existing outputs are refused. The CLI disables sockets and applies a 512 MiB process cap. All section results remain PARTIAL: conservative CSS exclusions and flattened tables prevent full-content claims. `TEXT_DIFF_COMPLETE` means only that the extracted block sequences were compared without a cap truncation. Item 8 is text only, with no XBRL/accounting interpretation. No investment advice is produced. Full texts remain ignored under `.sec-local`; tracked evidence contains only small summaries and synthetic tests. See [Chinese coverage and limitations](docs/10k-sections-v1-zh.md) and `testing/sections-v1/summary.json`. Saved-source tests skip explicitly when private raw files are unavailable.

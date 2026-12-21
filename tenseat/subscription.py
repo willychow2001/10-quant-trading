@@ -56,15 +56,19 @@ class Adapter:
         if tables and tables != {'gd_identity', 'gd_runs', 'gd_seats', 'gd_reveals'}:
             self.db.close()
             raise ValueError('REFUSE_SHARED_M1_OR_RESEARCH_DB')
-        if tables and [r[0] for r in self.db.execute('select version from gd_identity')] != ['gate-d-v1']:
+        if tables and [r[0] for r in self.db.execute('select version from gd_identity')] != ['gate-d-v2']:
             self.db.close()
             raise ValueError('BAD_DB_VERSION')
         self.db.executescript('''
         CREATE TABLE IF NOT EXISTS gd_identity(version TEXT PRIMARY KEY);
-        INSERT OR IGNORE INTO gd_identity VALUES('gate-d-v1');
+        INSERT OR IGNORE INTO gd_identity VALUES('gate-d-v2');
         CREATE TABLE IF NOT EXISTS gd_runs(id TEXT PRIMARY KEY, body TEXT NOT NULL, hash TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS gd_seats(run TEXT, seat TEXT, state TEXT NOT NULL,
-          payload TEXT, commitment TEXT, PRIMARY KEY(run,seat));
+          payload TEXT, commitment TEXT, intent_at TEXT, input_hash TEXT, PRIMARY KEY(run,seat));
+        CREATE TRIGGER IF NOT EXISTS frozen_intent BEFORE UPDATE ON gd_seats
+          WHEN OLD.intent_at IS NOT NULL AND
+            (NEW.intent_at IS NOT OLD.intent_at OR NEW.input_hash IS NOT OLD.input_hash)
+          BEGIN SELECT RAISE(ABORT,'frozen intent'); END;
         CREATE TABLE IF NOT EXISTS gd_reveals(run TEXT PRIMARY KEY, body TEXT NOT NULL, hash TEXT NOT NULL);
         CREATE TRIGGER IF NOT EXISTS frozen_reveal BEFORE UPDATE ON gd_reveals
           BEGIN SELECT RAISE(ABORT,'frozen reveal'); END;
@@ -124,7 +128,7 @@ class Adapter:
                     raise ValueError('IDENTITY_CONFLICT_OR_TAMPER')
             else:
                 self.db.execute('insert into gd_runs values(?,?,?)', (identity, encoded, digest(body)))
-                self.db.executemany('insert into gd_seats values(?,?,?,NULL,NULL)',
+                self.db.executemany('insert into gd_seats values(?,?,?,NULL,NULL,NULL,NULL)',
                                     [(identity, seat, 'PENDING') for seat in SEATS])
         return bundles
 
@@ -134,7 +138,7 @@ class Adapter:
             raise ValueError('RUN_TAMPER_OR_MISSING')
         return json.loads(row['body'])['bundles']
 
-    def begin(self, identity, seat, now):
+    def begin(self, identity, seat, now, *, input_hash=None):
         bundle = self.bundles(identity)[seat]
         instant(now)
         with self.db:
@@ -142,26 +146,41 @@ class Adapter:
             row = self.db.execute('select state from gd_seats where run=? and seat=?', (identity, seat)).fetchone()
             if row['state'] != 'PENDING':
                 return False
-            self.db.execute("update gd_seats set state='INTENT' where run=? and seat=?", (identity, seat))
+            self.db.execute("update gd_seats set state='INTENT',intent_at=?,input_hash=? where run=? and seat=?",
+                            (now, input_hash, identity, seat))
         if instant(now) > instant(bundle['deadline']):
-            self.seal(identity, seat, {'status': 'TIMEOUT', 'claims': []}, now)
+            self._seal(identity, seat, None, now, control='TIMEOUT')
             return False
         return True
 
     def seal(self, identity, seat, response, now):
+        self._seal(identity, seat, response, now)
+
+    def _seal(self, identity, seat, response, now, *, control=None):
         bundle = self.bundles(identity)[seat]
         instant(now)
         row = self.db.execute('select * from gd_seats where run=? and seat=?', (identity, seat)).fetchone()
         if row['payload'] is not None:
             self.report(identity)  # verify durable seals on idempotent calls
-            if json.loads(row['payload'])['response'] != response:
+            if json.loads(row['payload'])['input_hash'] != digest(response):
                 raise ValueError('SEALED_CONFLICT')
             return
         if row['state'] != 'INTENT':
             raise ValueError('INTENT_REQUIRED')
+        if instant(now) < instant(row['intent_at']):
+            raise ValueError('INTENT_TIME_ORDER')
+        original_hash = row['input_hash'] if control else digest(response)
+        if not control and row['input_hash'] is not None and original_hash != row['input_hash']:
+            raise ValueError('INTENT_INPUT_CONFLICT')
         status, families, missing = 'INVALID', [], []
         encoded = canonical(response)
-        if len(encoded.encode()) > bundle['output_byte_cap']:
+        if control is not None:
+            # Adapter control metadata is not provider output. Never charge it
+            # against the frozen output cap or replace its causal failure reason.
+            if control not in ('UNKNOWN', 'TIMEOUT'):
+                raise ValueError('INVALID_CONTROL')
+            status = control
+        elif len(encoded.encode()) > bundle['output_byte_cap']:
             # Retain hash, not an unbounded response.
             response = {'rejected_hash': digest(response), 'reason': 'OUTPUT_LIMIT'}
             status = 'OUTPUT_LIMIT'
@@ -194,6 +213,7 @@ class Adapter:
                 missing = sorted(set(spans) - used)
         payload = {'request_hash': digest(bundle), 'nonce': bundle['nonce'], 'response': response,
                    'status': status, 'families': sorted(set(families)), 'missing_ids': missing,
+                   'input_hash': original_hash, 'intent_at': row['intent_at'], 'control': control,
                    'sealed_at': now, 'provenance': bundle['manifest']['provenance']}
         # Atomic durable commitment plus sealed payload; reveal only via report.
         with self.db:
@@ -203,7 +223,7 @@ class Adapter:
     def recover(self, identity, now):
         # Started but unsealed attempts are UNKNOWN, never resent.
         for row in self.db.execute("select seat from gd_seats where run=? and state='INTENT'", (identity,)).fetchall():
-            self.seal(identity, row['seat'], {'status': 'UNKNOWN', 'claims': []}, now)
+            self._seal(identity, row['seat'], None, now, control='UNKNOWN')
 
     def import_record(self, identity, seat, record, now):
         bundle = self.bundles(identity)[seat]
@@ -211,13 +231,15 @@ class Adapter:
                 or set(record) != {'request_hash', 'nonce', 'output'}
                 or record['request_hash'] != digest(bundle) or record['nonce'] != bundle['nonce']):
             raise ValueError('IMPORT_BINDING_REJECTED')
-        row = self.db.execute('select payload,state from gd_seats where run=? and seat=?', (identity, seat)).fetchone()
+        row = self.db.execute('select payload,state,input_hash from gd_seats where run=? and seat=?', (identity, seat)).fetchone()
         if row['payload'] is not None:
             self.seal(identity, seat, record['output'], now)
         elif row['state'] == 'INTENT':
             # An interrupted attempt cannot be replaced by another import.
+            if row['input_hash'] is not None and row['input_hash'] != digest(record['output']):
+                raise ValueError('INTENT_INPUT_CONFLICT')
             self.recover(identity, now)
-        elif self.begin(identity, seat, now):
+        elif self.begin(identity, seat, now, input_hash=digest(record['output'])):
             self.seal(identity, seat, record['output'], now)
         return self.report(identity)
 
@@ -241,7 +263,10 @@ class Adapter:
                 continue
             payload = json.loads(row['payload'])
             if (digest(payload) != row['commitment'] or payload['request_hash'] != digest(bundles[row['seat']])
-                    or payload['nonce'] != bundles[row['seat']]['nonce']):
+                    or payload['nonce'] != bundles[row['seat']]['nonce']
+                    or payload['intent_at'] != row['intent_at']
+                    or instant(payload['sealed_at']) < instant(row['intent_at'])
+                    or (row['input_hash'] is not None and payload['input_hash'] != row['input_hash'])):
                 raise ValueError('SEAL_TAMPER')
             families.append(set(payload['families']))
             seats[row['seat']] = payload if complete else {'status': 'SEALED_NOT_REVEALED'}

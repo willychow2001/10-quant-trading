@@ -35,10 +35,12 @@ demo 為純本機 `FAKE_NOT_BILLED`，沒有模型推論。重跑只重播既存
 ## 持久化、恢復與限制
 
 1. identity 綁定 nonce、packet、兩席 prompt／manifest、deadline 及大小限制；任何改動拒絕。輸入上限計算完整單席序列化 bundle bytes；輸出上限計算 output JSON bytes。檔案讀取有上限，超大檔直接拒收；已啟動 attempt 的超大輸出封存 OUTPUT_LIMIT 與原輸出 hash，不保存無界內容。
-2. SQLite 使用獨立 `gd_*` schema，拒絕既有 M1／M2 研究庫。intent 先獨立提交，之後原子持久化 commitment 與 sealed payload，兩席都有 durable commitment 才 reveal。第一席 sealed 時不公開其輸出。工具不啟動任意 callback／subprocess。
-3. `recover --now <ISO時間>` 將 INTENT 未封存席標 UNKNOWN；PENDING 可繼續，完成席永不重跑。UNKNOWN／TIMEOUT／QUOTA／REFUSAL／INVALID／INVALID_CITATION／OUTPUT_LIMIT 全部 REVIEW，不自動 retry 或換模型。同 identity／nonce／output 匯入冪等，衝突拒收。
+2. SQLite 使用獨立 `gd_*` schema，拒絕既有 M1／M2 研究庫。intent 先獨立提交，保存原始 intent_at；recorded 匯入同時保存原始 output 的 canonical input_hash，之後原子持久化 commitment 與 sealed payload，兩席都有 durable commitment 才 reveal。第一席 sealed 時不公開其輸出。工具不啟動任意 callback／subprocess。修正版格式為 gate-d-v2；v1 缺少可信 intent 時間，因此拒絕開啟，保留舊檔並使用新資料庫，不自動補造時間或遷移。
+3. `recover --now <ISO時間>` 將 INTENT 未封存席標 UNKNOWN；PENDING 可繼續，完成席永不重跑。UNKNOWN／TIMEOUT／QUOTA／REFUSAL／INVALID／INVALID_CITATION／OUTPUT_LIMIT 全部 REVIEW，不自動 retry 或換模型。同 identity／nonce／原始 output hash 匯入冪等，即使第一次為超限／逾期，重啟重播也只返回原封存；真正改內容仍 SEALED_CONFLICT。超限只存摘要，晚開始或恢復控制狀態的 response 為 null，不能拿摘要或內部控制訊息代替原始輸入做身份比較。未知未完成呼叫若沒有原始輸入 hash，之後不能補模型輸出替換 UNKNOWN。
 4. 報告保留 accepted／rejected 狀態、原始模型形狀輸出、引用、missing_ids、來源 family、nonce、request hash、時間與費用。兩席同 family 會標 duplicate_source_family，永不算獨立證據。只有 COMPLETE 且結構／引用通過才 VALID；VALID 不代表財務真實或可交易。
 5. SQLite trigger 防止一般修改封存；重開讀取驗證 hash／nonce／request binding。具寫入權限者若刪除 trigger 並重算所有 hash，這不是抗惡意資料庫管理員的簽章或保密系統；sealed 表示完整性封存，不是加密。兩席盲評靠 request bundle 邊界，不是本機 OS 使用者權限隔離。
+
+內部 UNKNOWN 恢復與「尚未執行便逾期」TIMEOUT 是 adapter 控制 metadata，獨立於模型 output cap，合法 cap=1 也保留真正原因；外部匯入即使自稱 UNKNOWN 仍受原 output cap 限制，沒有擴大 cap。所有新 seal／recover 必須滿足 sealed_at >= intent_at（按實際 UTC 時點比較），否則 INTENT_TIME_ORDER 拒收、保留原 INTENT；相等可接受，deadline 相等可接受，晚於 deadline 的外部完成結果為 TIMEOUT。重播不產生新 seal、不改寫原時點。
 
 ## 費用
 

@@ -116,9 +116,12 @@
     "independent_evidence": false,
     "seats": {
       "gemini": {
+        "control": null,
         "families": [
           "synthetic:issuer"
         ],
+        "input_hash": "5993cb1e5d0ef423adc4f0dabaf5e704cc453af64dfd5a724b0012164799671e",
+        "intent_at": "2026-12-21T00:00:00Z",
         "missing_ids": [
           "synthetic:current"
         ],
@@ -143,9 +146,12 @@
         "status": "VALID"
       },
       "gpt": {
+        "control": null,
         "families": [
           "synthetic:issuer"
         ],
+        "input_hash": "5993cb1e5d0ef423adc4f0dabaf5e704cc453af64dfd5a724b0012164799671e",
+        "intent_at": "2026-12-21T00:00:00Z",
         "missing_ids": [
           "synthetic:current"
         ],

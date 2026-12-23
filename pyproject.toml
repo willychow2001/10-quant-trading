@@ -23,4 +23,5 @@ pythonpath = ["."]
 include = ["tenseat*"]
 
 [tool.setuptools.package-data]
+"tenseat" = ["neon-v1.json"]
 "tenseat.research" = ["fixtures/*.html", "fixtures/*.json"]

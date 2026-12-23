@@ -1,0 +1,13 @@
+{
+  "version": "neon-standard-20261223-v1",
+  "model": "gemini-4-neon",
+  "tier": "standard",
+  "input_micro_usd": 3,
+  "output_including_thinking_micro_usd": 15,
+  "unified_limit": 1048576,
+  "sources": [
+    "https://aistudio.google.com/docs/pricing#gemini-4-neon",
+    "https://docs.cloud.google.com/gemini/platform/models/guides/gemini-4-neon?hl=en",
+    "https://aistudio.google.com/api-reference/generate-content"
+  ]
+}

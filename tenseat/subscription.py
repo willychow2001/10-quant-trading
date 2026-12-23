@@ -49,6 +49,8 @@ def positive(value):
 
 
 class Adapter:
+    _validate_manifest = staticmethod(validate_manifest)
+
     def __init__(self, path=':memory:'):
         self.db = sqlite3.connect(path)
         self.db.row_factory = sqlite3.Row
@@ -96,7 +98,7 @@ class Adapter:
         if set(manifests) != set(SEATS):
             raise ValueError('TWO_SEATS_REQUIRED')
         for seat in SEATS:
-            validate_manifest(manifests[seat], seat)
+            self._validate_manifest(manifests[seat], seat)
         if (not isinstance(packet, dict) or set(packet) != {'status', 'historical_status', 'risks', 'spans'}
                 or packet['status'] != 'PARTIAL' or packet['historical_status'] != 'NOT_PASSED'
                 or packet['risks'] != RISKS or not isinstance(packet['spans'], list) or not packet['spans']):

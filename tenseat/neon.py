@@ -216,7 +216,7 @@ def _dispatch(store, identity, version):
         check.close()
     data = wire(bundle)
     key = os.environ.get("GEMINI_API_KEY", "")
-    if not re.fullmatch(r"[A-Za-z0-9_-]{20,256}", key) or key.encode() in data:
+    if not re.fullmatch(r"[A-Za-z0-9._-]{20,256}", key) or key.encode() in data:
         return "BLOCKED"
     if not store.begin(identity, "gemini", now()):
         return "ALREADY_STARTED_OR_EXPIRED"

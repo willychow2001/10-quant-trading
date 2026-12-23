@@ -123,3 +123,11 @@ $env:PYTHONTZPATH='C:/Users/VisMed/miniconda3/pkgs/tzdata-2025b-h04d1e81_0/share
 原探針的假連線直接建立標準 HTTPResponse，跳過實際 HTTPSConnection 的 response_class。原樣重跑時即使合法回應也因缺少原始驗證被拒。上表修正後結果來自只將探針副本的 `r=http.client.HTTPResponse(...)` 改為 `r=self.response_class(...)`，其餘位元流及帳本檢查不變。合法回應在另一席封存前不揭示，之後維持 2/10 REVIEW、M1 0。六程序競爭啟用和預留各一勝五拒，提交中斷與單檔回退仍封鎖。帳本、定價和每次 USD 4.730112 預留不變。
 
 新增 26 項測試沿用真實 HTTPSConnection 的 request/getresponse 路徑，僅以記憶體 socket 及假 TLS context 隔離傳輸。按上節 PYTHONTZPATH 執行 `.venv/Scripts/python -m pytest -q tests/test_neon_review.py tests/test_neon.py` 得 93 passed（3.86 秒）。封鎖 socket 全套 `.venv/Scripts/python -m pytest -q` 得 483 passed（74.61 秒），含原 457 項。歷史 SHA256 33/33 一致。未測供應商實際傳輸、模型或帳單。
+
+## 金鑰句點相容修正（2026-12-23）
+
+在基線 d15df81707956d6f3b5facd43e9502728eb478d6 查核 `tenseat/neon.py` 與外部啟動腳本 v2，發現兩處金鑰白名單皆為 `[A-Za-z0-9_-]{20,256}`，會拒絕包含句點（`.`）的金鑰。公開 Google Cloud [API 金鑰與授權金鑰文件](https://cloud.google.com/docs/authentication/api-keys) 指出現代服務帳戶綁定授權金鑰（authorization keys）支援 Gemini API；公開資訊顯示 Google AI Studio 新授權金鑰（如 `AQ.` 前綴）含句點並透過 `x-goog-api-key` 標頭傳送。核心驗證不假定金鑰前綴或提供格式保證，僅放寬為標頭安全、不透明、有界的 ASCII 白名單 `[A-Za-z0-9._-]{20,256}`，持續拒絕換行、CRLF、空白、控制字元、引號、注入符號、非 ASCII、超長與過短值，且不執行內容。
+
+本次於新分支 `feat/gate-d-neon-key-period` 僅修改 `tenseat/neon.py` 第 219 行一字元（`_-` → `._-`），未更動價格檔、預留公式 4,730,112、帳本/錨點、HTTP 狀態列或 part 驗證。新增 29 項假金鑰回歸測試（含 `AQ.` 假句點金鑰、無前綴不透明句點金鑰、邊界長度 20/256、傳統格式經真實 `HTTPSConnection` 假 socket 傳輸並核對 `x-goog-api-key` 標頭、回應回顯假句點金鑰拒絕、22 種畸形/控制/空白/注入/非 ASCII/越界值零 POST 且無預留）。未讀取或修改真實 `.env`，未呼叫真實 API。
+
+按上節 PYTHONTZPATH 執行 `.venv/Scripts/python -m pytest -q tests/test_neon.py tests/test_neon_review.py` 得 122 passed（5.61 秒）。封鎖 socket 全套 `.venv/Scripts/python -m pytest -q` 得 512 passed（82.32 秒），含原 483 項。歷史 SHA256 33/33 一致。待獨立 GPT 覆核及外部 v3 腳本審計通過後，方得由持有人決定後續單次試跑。

@@ -315,3 +315,80 @@ def test_duplicate_price(paths, tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="DUPLICATE"):
         activate()
     assert not any(p.exists() for p in paths)
+
+
+@pytest.mark.parametrize("fake_key", [
+    "AQ.fake_period-key_1234567890",
+    "opaque.key.part-1234567890",
+    "AIzaFake_legacy-key_1234567890",
+    "a" * 19 + ".",
+    "AQ." + "k" * 253,
+    "a" * 20,
+])
+def test_opaque_period_key_reaches_mock_transport(paths, monkeypatch, fake_key, capsys):
+    activate()
+    monkeypatch.setattr(n, "os", SimpleNamespace(environ={"GEMINI_API_KEY": fake_key}))
+    messages = deliver(monkeypatch, raw(), b"HTTP/1.1 200 OK\r\n")
+    store = n.NeonAdapter()
+    assert run(store, "id") == "SEALED_AWAITING_INVOICE"
+    sent = b"".join(messages)
+    assert sent.count(b"POST /v1beta/models/gemini-4-neon:generateContent ") == 1
+    assert (b"x-goog-api-key: " + fake_key.encode("ascii") + b"\r\n") in sent
+    body = sent.split(b"\r\n\r\n", 1)[1]
+    assert fake_key.encode("ascii") not in body
+    assert fake_key not in str(capsys.readouterr())
+    assert b.report()["used"] == 4740112
+    assert b.reconcile("id", 2625, 0, 2625) == "VERIFIED"
+    store.close()
+
+
+def test_period_key_echo_in_output_is_rejected(paths, monkeypatch, capsys):
+    fake_key = "AQ.fake_echo-key_1234567890"
+    activate()
+    monkeypatch.setattr(n, "os", SimpleNamespace(environ={"GEMINI_API_KEY": fake_key}))
+    body = n.parse(raw())
+    body["candidates"][0]["content"]["parts"][0]["text"] = json.dumps({"echo": fake_key})
+    messages = deliver(monkeypatch, json.dumps(body).encode(), b"HTTP/1.1 200 OK\r\n")
+    store = n.NeonAdapter()
+    assert run(store, "id") == "UNKNOWN"
+    assert b"".join(messages).count(b"POST /") == 1
+    assert fake_key not in str(capsys.readouterr())
+    held()
+    store.close()
+
+
+@pytest.mark.parametrize("bad_key", [
+    "",
+    "a" * 19,
+    "a" * 18 + ".",
+    "AQ." + "k" * 254,
+    "AQ.fake_key_1234567890\r\n",
+    "AQ.fake_key_1234567890\n",
+    "AQ.fake_key\r\nX-Evil: 1_12345",
+    "AQ.fake_key\r123456789012",
+    "AQ.fake_key 123456789012",
+    "AQ.fake_key\t123456789012",
+    "AQ.fake_key\x00123456789012",
+    "AQ.fake_key\x7f123456789012",
+    " AQ.fake_key_1234567890",
+    "AQ.fake_key_1234567890 ",
+    '"AQ.fake_key_1234567890"',
+    "$(bad.key_123456789012)",
+    "AQ.fake;key_123456789012",
+    "AQ.fake_key_\u00e923456789012",
+    "GEMINI_API_KEY=AQ.fake_1234",
+    "AQ.fake_key_1234567890:foo",
+    "AQ.fake_key_1234567890/bar",
+    "AQ.fake_key_1234567890\\bar",
+])
+def test_malformed_keys_blocked_zero_post(paths, monkeypatch, bad_key):
+    activate()
+    monkeypatch.setattr(n, "os", SimpleNamespace(environ={"GEMINI_API_KEY": bad_key}))
+    calls = []
+    monkeypatch.setattr(n, "_post", lambda *_: calls.append(1))
+    store = n.NeonAdapter()
+    assert run(store, "id") == "BLOCKED"
+    assert calls == []
+    assert b.report()["used"] == 10000
+    assert not b.report()["attempts"]
+    store.close()

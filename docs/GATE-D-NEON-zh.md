@@ -14,14 +14,27 @@
 
 每次送出前須人工核實官方定價、適用專案、帳戶幣別、稅、匯兌、最低扣款、四捨五入、預付自動增值及其他費用。必須能證明每次最終額外美元現金上界不超過上述預留，且無其他未涵蓋用途。無法確定、價格有變、共用帳戶仍在消費或要保證供應商全帳戶封頂時，**停止，不傳確認旗標**。本機無法讀取即時價格或限制其他終端、帳戶、主機或帳單。凍結檔缺失或內容變更會阻擋。價格更新須另行覆核並保留原預算歷史。
 
+### 預留後還能做甚麼
+
+歷史額為 10,000 時，首筆送出後只餘 259,888 微美元。**一次 Neon 加一份已錄 GPT**（假設 GPT 無新增現金）可以完成兩席流程。取得並核實首筆最終帳單之前，無法再送第二筆 Neon。UNKNOWN 可能永久占用預留。歷史額超過 269,888 時連第一筆也不能送。512 tokens 是否足以產出有用答案仍待驗。
+
+### 啟用及復原界線
+
+1. 固定 Windows 持有人帳本為 `C:/Users/VisMed/.tenseat-neon-v1.sqlite`，獨立歷史錨點為 `C:/Users/VisMed/AppData/Local/tenseat-neon-activation-v1.sqlite`。兩者不依賴 USERPROFILE、工作目錄或席位 DB。
+2. 首次啟用與日常 CLI 分離。只限持有人已審計確認從未啟用此 run，並在外部留存 run、歷史費用上界、所有未結風險、日期與核准證據時，由維護人員單獨調用 `tenseat.neon_budget.activate_once(run, prior, audit_sha256)`。最後一項是該外部紀錄的 SHA256 小寫十六進位摘要，用於追查，無法自行驗證核准人的身份。任何一檔已存在均拒絕啟用。本輪沒有建立真實帳本或啟用紀錄。
+3. 每次交易先鎖帳本再鎖錨點，核對啟用識別碼、審計摘要、序號及四表內容摘要。更新時先以 FULL 提交獨立歷史快照摘要，再提交帳本，兩步完成才可送出。兩次提交間中斷會使兩檔不一致，後續流程即停。只回退一檔、半完成啟用、舊版無錨帳本或缺檔均不得重建或自動遷移。
+4. **缺失、不一致或來源不明即停用**。保存兩檔及外部證據，逐筆對照席位意圖、供應商帳單與歷史預留，未解決項目仍按全額保留。復原須獨立審計原 run 並保存完整累計風險，沒有自動復原或重設預算命令。兩檔全失也不得推定是首次啟用。相同權限者刻意刪除所有證據、同時還原兩份一致的舊備份或改寫程式，無法只靠本機檔案防止。
+
 ## PowerShell 操作
 
-1. 首次才可 setup。確認沒有舊帳本，先核實歷史上界。下例只適用於 10,000 足夠時。帳本固定於目前使用者家目錄 `.tenseat-neon-v1.sqlite`，所有工作目錄及席位 DB 共用。僅用同一使用者、本機磁碟及可信環境。遺失、損毀或還原舊備份必須停用並人工查帳，不可重建以繞過上限。SQLite 不防擁有檔案權限的人竄改或複製。
+1. setup 只檢查已啟用的帳本及歷史金額。下例只適用於原先已核定 10,000 時。任何錯誤立即停止。
 
 ```powershell
 $py = '.venv/Scripts/python.exe'
 & $py -m tenseat.neon setup --confirmed-prior-micro 10000
+if ($LASTEXITCODE -ne 0) { throw '停止並審計原帳本' }
 & $py -m tenseat.neon balance
+if ($LASTEXITCODE -ne 0) { throw '停止並審計原帳本' }
 ```
 
 2. 建立獨立席位 DB，使用公開且唯一的識別字。檢閱兩份 bundle，只交付各席自己的內容。不要用任何 M1 或研究庫。
@@ -63,13 +76,32 @@ try {
 & $py -m tenseat.neon balance
 ```
 
-## 離線驗證（2026-12-23）
+## 回應與核帳限制
+
+只收單一有效 Content-Length 且實收相符的內容，或有完整結尾的標準 chunked 傳輸。拒絕長度衝突、截斷、未指明邊界、壓縮、分塊擴充及尾欄位。可選用量須為非負整數，排除布林及浮點，快取不得超過輸入，工具用量必須為零。若提供明細，僅接受與對應總量相符的純文字明細。未知用量來源或矛盾資料保留全額，不可核帳。
+
+## 原版 f6a049d 離線驗證（2026-12-23）
 
 基線 1ebd43b37ed471aec80439226cddc007890ce1b2，既有 tests/conftest.py 阻擋 DNS 和 socket。原 390 項獨立通過（99.64 秒），合跑 419 項通過（131.22 秒），含新增 29 項。凍結 input_inventory 33 項全部吻合。另以臨時目錄、假環境與假 POST 走 CLI main，setup → prepare → send → balance → invoice → balance，used 從 4,740,112 變為 10,410（模擬原價 432、抵扣 32、實付 410）。沒有執行真模型、查詢帳戶、核實供應商帳單或獨立覆核。
 
 ```powershell
 $env:PYTHONTZPATH='C:/Users/VisMed/miniconda3/pkgs/tzdata-2025b-h04d1e81_0/share/zoneinfo'
-.venv/Scripts/python -m pytest -q --ignore=tests/test_neon.py
+.venv/Scripts/python -m pytest -q --ignore=tests/test_neon.py --ignore=tests/test_neon_review.py
 .venv/Scripts/python -m pytest -q
 .venv/Scripts/python -c "import hashlib,json,pathlib;d=json.load(open('testing/sections-v2/summary.json',encoding='utf8'))['input_inventory'];print(len(d),[k for k,v in d.items() if hashlib.sha256((pathlib.Path('.sec-local')/k).read_bytes()).hexdigest()!=v])"
 ```
+
+## 獨立覆核後修正（2026-12-23）
+
+以 f6a049d9899ca4bd947937516b979f25b5f69eb9 及覆核者的 probe.py、sitecustomize.py 暫存副本先重現。修正後的副本只調整臨時錨點、首次啟用和預期拒絕的例外處理。下表的數字均為離線假請求及微美元風險，沒有實扣。
+
+| 情境 | 修正前 | 修正後 |
+| --- | --- | --- |
+| 逾時後移走帳本，再 setup 並換 ID | 兩次 POST，風險 9,470,224 | setup、再啟用及新派送均拒絕，僅原一次 POST，風險 4,740,112 |
+| HTTP 200 完整 JSON 但宣告多 100 bytes | METERED，核帳 VERIFIED | UNKNOWN，核帳拒絕，保留 4,740,112 |
+| 輸入 500、快取 501、工具 false | METERED，核帳 VERIFIED | UNKNOWN，核帳拒絕，保留 4,740,112 |
+| 同名輸入單價 999 後接 3 | 通過 | 拒絕重複鍵 |
+
+六程序同時預留仍然一勝五拒。合法回應仍先封存，匯入 GPT 後 VALID、2/10 REVIEW、M1 0。模擬核帳 2,625 後合計 12,625。凍結價格檔及 4,730,112 預留公式均未變更。
+
+按上節 PYTHONTZPATH 設定執行 `.venv/Scripts/python -m pytest -q tests/test_neon.py tests/test_neon_review.py` 得 67 passed（3.25 秒）。新增 38 項含原探針情境、真 HTTPResponse 記憶體串流、三程序啟用、兩次提交之間模擬中斷、單檔回退及缺失。全套 `.venv/Scripts/python -m pytest -q` 在 tests/conftest.py 封鎖 socket 下得 457 passed（76.89 秒），包含原有 419 項。重算 33 個歷史 SHA256，全數一致。未測實際斷電、供應商傳輸、真實帳單或同權限全面還原。

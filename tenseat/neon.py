@@ -46,6 +46,44 @@ def wire(bundle):
     return data
 
 
+def _body(response):
+    headers = response.headers
+    lengths = headers.get_all("Content-Length", [])
+    encodings = headers.get_all("Transfer-Encoding", [])
+    if headers.defects or headers.get_all("Content-Encoding"):
+        raise ValueError("FRAMING")
+    if not encodings:
+        if len(lengths) != 1 or not re.fullmatch("[0-9]{1,5}", lengths[0]):
+            raise ValueError("LENGTH")
+        size = int(lengths[0])
+        if not 0 < size <= 65536:
+            raise ValueError("SIZE")
+        data = response.read(size)
+        if len(data) != size:
+            raise ValueError("SHORT")
+        return data
+    if lengths or len(encodings) != 1 or encodings[0].lower() != "chunked":
+        raise ValueError("FRAMING")
+    # HTTPResponse accepts EOF in lieu of the final empty trailer line.
+    # Require exact framing, bounded overhead, no extensions or trailers.
+    fp = response.fp
+    data = bytearray()
+    for _ in range(1025):
+        line = fp.readline(16)
+        if not re.fullmatch(rb"[a-fA-F0-9]{1,8}\r\n", line):
+            raise ValueError("CHUNK")
+        size = int(line, 16)
+        if size + len(data) > 65536:
+            raise ValueError("SIZE")
+        chunk = fp.read(size)
+        if len(chunk) != size or fp.read(2) != b"\r\n":
+            raise ValueError("SHORT")
+        if not size:
+            return bytes(data)
+        data.extend(chunk)
+    raise ValueError("CHUNKS")
+
+
 def _post(data, key):
     # No environment proxies, SSLKEYLOGFILE, SDK, redirects or retry loop.
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
@@ -59,23 +97,38 @@ def _post(data, key):
         response = conn.getresponse()
         if response.status != 200:
             raise ValueError("HTTP")
-        data = response.read(65537)
-        if len(data) > 65536:
-            raise ValueError("SIZE")
-        return data
+        return _body(response)
     finally:
         conn.close()
 
 
-def unique(items):
-    result = dict(items)
-    if len(items) != len(result):
-        raise ValueError("DUPLICATE")
-    return result
-
-
 def parse(raw):
-    return json.loads(raw, object_pairs_hook=unique)
+    return json.loads(raw, object_pairs_hook=budget.unique)
+
+
+def _check_optional(u, prompt, answer):
+    cached = u.get("cachedContentTokenCount", 0)
+    tools = u.get("toolUsePromptTokenCount", 0)
+    if type(cached) is not int or not 0 <= cached <= prompt or type(tools) is not int or tools != 0:
+        raise ValueError("USAGE")
+    details = {"promptTokensDetails": prompt, "cacheTokensDetails": cached,
+               "candidatesTokensDetails": answer, "toolUsePromptTokensDetails": 0}
+    allowed = {"promptTokenCount", "thoughtsTokenCount", "candidatesTokenCount", "totalTokenCount",
+               "cachedContentTokenCount", "toolUsePromptTokenCount", "serviceTier"}
+    if set(u) - allowed - details.keys():
+        raise ValueError("UNSUPPORTED_USAGE")
+    for field, expected in details.items():
+        if field not in u:
+            continue
+        rows = u[field]
+        if type(rows) is not list or len(rows) > 1:
+            raise ValueError("DETAILS")
+        if not rows and expected == 0:
+            continue
+        [row] = rows
+        if (set(row) != {"modality", "tokenCount"} or row["modality"] != "TEXT"
+                or type(row["tokenCount"]) is not int or row["tokenCount"] != expected):
+            raise ValueError("DETAILS")
 
 
 def meter(response):
@@ -96,6 +149,7 @@ def meter(response):
         raise ValueError("USAGE")
     if p + t + a != total or t + a > budget.OUTPUT or not p or not a:
         return None
+    _check_optional(u, p, a)
     return p, t, a, p * 3 + (t + a) * 15
 
 

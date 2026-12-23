@@ -1,4 +1,5 @@
 import json
+from email.message import Message
 import multiprocessing
 import sqlite3
 from types import SimpleNamespace
@@ -24,12 +25,18 @@ def reply():
 @pytest.fixture
 def ledger(tmp_path, monkeypatch):
     monkeypatch.setattr(b, "LEDGER", tmp_path / "ledger.sqlite")
+    monkeypatch.setattr(b, "ANCHOR", tmp_path / "authority.sqlite")
     return b.LEDGER
+
+
+def provision(prior):
+    b.activate_once(b.RUN, prior, n.digest("offline-test-only"))
+    b.setup(prior)
 
 
 @pytest.fixture
 def desk(ledger, tmp_path, monkeypatch):
-    b.setup(10000)
+    provision(10000)
     store = n.NeonAdapter(tmp_path / "seat.db")
     store.freeze("id", "nonce", n.fixture(), n.manifests(), deadline=END)
     calls = []
@@ -161,9 +168,9 @@ def test_boundary(ledger):
     assert not ledger.exists()
     with pytest.raises(ValueError):
         b.setup(9999)
-    b.setup(b.LIMIT - b.HOLD)
+    provision(b.LIMIT - b.HOLD)
     with pytest.raises(FileExistsError):
-        b.setup(10000)
+        provision(10000)
     b.reserve("x", "y", "z")
     assert b.report()["used"] == b.LIMIT
     with pytest.raises(ValueError):
@@ -174,6 +181,7 @@ def test_boundary(ledger):
 
 def compete(path, i, barrier):
     b.LEDGER = path
+    b.ANCHOR = path.with_name("authority.sqlite")
     barrier.wait(timeout=20)
     try:
         b.reserve(str(i), str(i), str(i))
@@ -182,7 +190,7 @@ def compete(path, i, barrier):
 
 
 def test_race(ledger):
-    b.setup(10000)
+    provision(10000)
     ctx = multiprocessing.get_context("spawn")
     barrier = ctx.Barrier(3)
     workers = [ctx.Process(target=compete, args=(ledger, i, barrier)) for i in range(3)]
@@ -212,7 +220,7 @@ def test_controls(desk):
 
 
 def test_one_micro_over(ledger):
-    b.setup(b.LIMIT - b.HOLD + 1)
+    provision(b.LIMIT - b.HOLD + 1)
     with pytest.raises(ValueError):
         b.reserve("x", "y", "z")
     assert not b.report()["attempts"]
@@ -237,6 +245,8 @@ def test_transport(monkeypatch, status):
         def __init__(self, host, **kwargs):
             assert host == "generativelanguage.googleapis.com"
             self.status = status
+            self.headers = Message()
+            self.headers["Content-Length"] = "65537"
 
         def set_debuglevel(self, level):
             assert level == 0

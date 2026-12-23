@@ -78,6 +78,10 @@ try {
 
 ## 回應與核帳限制
 
+本機 HTTPS 傳輸只接受單次 HTTP/1.1 200 回應。以標準庫 HTTPResponse 子類在 `_read_status` 限讀原始狀態列，最多 8,192 bytes（含 CRLF）。固定版本和狀態碼間用一個空格，200 後也須一個空格，允許空白原因文字。拒絕帶正號或前置零的狀態碼、畸形版本、單 LF、控制字元、過長狀態列及中間回應。未通過原始驗證的已解析物件一律拒絕。未來更換 Python 版本須重測這個標準庫內部方法。
+
+只處理一個 STOP 候選，一個最終文字 part。content 只接受 parts 和可省略的 model 角色。part 只接受字串 text、可省略的布林 thought=false 及可省略的字串 thoughtSignature。簽章僅視為不透明中繼資料，不儲存或回送。推理片段、函式呼叫或回應、程式碼或執行結果、內嵌或檔案資料及其他未知 part 欄位，即使伴隨合法 text 也一律拒絕。這些異常均封存 UNKNOWN，保留全額，不得核帳，不會執行內容或自動重送。
+
 只收單一有效 Content-Length 且實收相符的內容，或有完整結尾的標準 chunked 傳輸。拒絕長度衝突、截斷、未指明邊界、壓縮、分塊擴充及尾欄位。可選用量須為非負整數，排除布林及浮點，快取不得超過輸入，工具用量必須為零。若提供明細，僅接受與對應總量相符的純文字明細。未知用量來源或矛盾資料保留全額，不可核帳。
 
 ## 原版 f6a049d 離線驗證（2026-12-23）
@@ -105,3 +109,17 @@ $env:PYTHONTZPATH='C:/Users/VisMed/miniconda3/pkgs/tzdata-2025b-h04d1e81_0/share
 六程序同時預留仍然一勝五拒。合法回應仍先封存，匯入 GPT 後 VALID、2/10 REVIEW、M1 0。模擬核帳 2,625 後合計 12,625。凍結價格檔及 4,730,112 預留公式均未變更。
 
 按上節 PYTHONTZPATH 設定執行 `.venv/Scripts/python -m pytest -q tests/test_neon.py tests/test_neon_review.py` 得 67 passed（3.25 秒）。新增 38 項含原探針情境、真 HTTPResponse 記憶體串流、三程序啟用、兩次提交之間模擬中斷、單檔回退及缺失。全套 `.venv/Scripts/python -m pytest -q` 在 tests/conftest.py 封鎖 socket 下得 457 passed（76.89 秒），包含原有 419 項。重算 33 個歷史 SHA256，全數一致。未測實際斷電、供應商傳輸、真實帳單或同權限全面還原。
+
+## 第二輪 P2 修正驗證（2026-12-23）
+
+在乾淨基線 8dc2ba3579ef5792e356e81453aa69d76c1892d7 以覆核者 probe.py 和 sitecustomize.py 暫存副本重現。所有金額均為假請求的微美元測試值，包含歷史預留 10,000。
+
+| 探針 | 修正前揭示及核帳 | 修正後揭示及核帳 |
+| --- | --- | --- |
+| HTTP/1.1 +200 OK 或 HTTP/1.nonsense 200 OK | VALID，VERIFIED，12,625 | UNKNOWN，拒絕，4,740,112 |
+| text 混入 functionResponse 或 codeExecutionResult | VALID，VERIFIED，12,625 | UNKNOWN，拒絕，4,740,112 |
+| 正常含引用文字，另以訂閱 Adapter 匯入 GPT | VALID，VERIFIED，12,625 | VALID，VERIFIED，12,625 |
+
+原探針的假連線直接建立標準 HTTPResponse，跳過實際 HTTPSConnection 的 response_class。原樣重跑時即使合法回應也因缺少原始驗證被拒。上表修正後結果來自只將探針副本的 `r=http.client.HTTPResponse(...)` 改為 `r=self.response_class(...)`，其餘位元流及帳本檢查不變。合法回應在另一席封存前不揭示，之後維持 2/10 REVIEW、M1 0。六程序競爭啟用和預留各一勝五拒，提交中斷與單檔回退仍封鎖。帳本、定價和每次 USD 4.730112 預留不變。
+
+新增 26 項測試沿用真實 HTTPSConnection 的 request/getresponse 路徑，僅以記憶體 socket 及假 TLS context 隔離傳輸。按上節 PYTHONTZPATH 執行 `.venv/Scripts/python -m pytest -q tests/test_neon_review.py tests/test_neon.py` 得 93 passed（3.86 秒）。封鎖 socket 全套 `.venv/Scripts/python -m pytest -q` 得 483 passed（74.61 秒），含原 457 項。歷史 SHA256 33/33 一致。未測供應商實際傳輸、模型或帳單。

@@ -84,6 +84,21 @@ def _body(response):
     raise ValueError("CHUNKS")
 
 
+class _NeonResponse(http.client.HTTPResponse):
+    """Validate the one supported final status before http.client normalizes it."""
+
+    status_checked = False
+
+    def _read_status(self):
+        # No Expect/Continue, upgrades, redirects or other response sequences.
+        line = self.fp.readline(8193)
+        match = re.fullmatch(rb"HTTP/1\.1 200 ([\t\x20-\x7e\x80-\xff]*)\r\n", line)
+        if len(line) > 8192 or not match:
+            raise ValueError("HTTP_STATUS")
+        self.status_checked = True
+        return "HTTP/1.1", 200, match[1].decode("latin-1")
+
+
 def _post(data, key):
     # No environment proxies, SSLKEYLOGFILE, SDK, redirects or retry loop.
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
@@ -91,11 +106,12 @@ def _post(data, key):
     conn = http.client.HTTPSConnection("generativelanguage.googleapis.com",
                                        timeout=30, context=context)
     conn.set_debuglevel(0)
+    conn.response_class = _NeonResponse
     try:
         conn.request("POST", "/v1beta/models/gemini-4-neon:generateContent", data,
                      {"Content-Type": "application/json", "x-goog-api-key": key})
         response = conn.getresponse()
-        if response.status != 200:
+        if not isinstance(response, _NeonResponse) or not response.status_checked or response.status != 200:
             raise ValueError("HTTP")
         return _body(response)
     finally:
@@ -154,10 +170,21 @@ def meter(response):
 
 
 def output(response, key):
-    [candidate] = response["candidates"]
-    [part] = candidate["content"]["parts"]
-    if candidate["finishReason"] != "STOP" or part.get("thought") or "functionCall" in part:
+    candidates = response["candidates"]
+    if type(candidates) is not list or len(candidates) != 1:
+        raise ValueError("CANDIDATES")
+    candidate = candidates[0]
+    content = candidate["content"]
+    if (candidate["finishReason"] != "STOP" or type(content) is not dict
+            or set(content) - {"role", "parts"} or content.get("role", "model") != "model"
+            or type(content["parts"]) is not list or len(content["parts"]) != 1):
         raise ValueError("INCOMPLETE")
+    part = content["parts"][0]
+    # An opaque thought signature may accompany final text. Never replay it.
+    if (type(part) is not dict or set(part) - {"text", "thought", "thoughtSignature"}
+            or type(part.get("text")) is not str or part.get("thought", False) is not False
+            or ("thoughtSignature" in part and type(part["thoughtSignature"]) is not str)):
+        raise ValueError("PART")
     value = parse(part["text"])
     if (not isinstance(value, dict) or key in canonical(value)
             or len(canonical(value).encode()) > 8000):

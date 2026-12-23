@@ -210,7 +210,7 @@ def test_real_http_response(paths, monkeypatch, mode):
 
         def getresponse(self):
             stream = io.BytesIO(b"HTTP/1.1 200 OK\r\n" + headers + b"\r\n" + data)
-            response = http.client.HTTPResponse(SimpleNamespace(makefile=lambda *_: stream))
+            response = self.response_class(SimpleNamespace(makefile=lambda *_: stream))
             response.begin()
             return response
 
@@ -225,6 +225,86 @@ def test_real_http_response(paths, monkeypatch, mode):
     else:
         assert state == "UNKNOWN"
         held()
+    store.close()
+
+
+def deliver(monkeypatch, data, status):
+    # Exercise the real HTTPSConnection.request/getresponse and response_class
+    # selection. Only TLS context creation and the underlying socket are fakes.
+    messages = []
+    wire = status + b"Content-Length: %d\r\n\r\n" % len(data) + data
+
+    class Socket:
+        def sendall(self, chunk):
+            messages.append(chunk)
+
+        def makefile(self, *_):
+            return io.BytesIO(wire)
+
+        def close(self):
+            pass
+
+    def connect(conn):
+        conn.sock = Socket()
+
+    monkeypatch.setattr(http.client.HTTPSConnection, "connect", connect)
+    context = SimpleNamespace(load_default_certs=lambda: None, verify_mode=2, check_hostname=True)
+    monkeypatch.setattr(n, "ssl", SimpleNamespace(PROTOCOL_TLS_CLIENT=1, SSLContext=lambda *_: context))
+    return messages
+
+
+@pytest.mark.parametrize("status", [
+    b"HTTP/1.1 +200 OK\r\n", b"HTTP/1.nonsense 200 OK\r\n",
+    b"HTTP/1.1 0200 OK\r\n", b"HTTP/1.1 2_00 OK\r\n", b"HTTP/1.1\t200 OK\r\n",
+    b"HTTP/1.1 200 OK\n", b"HTTP/1.1 200 \x00\r\n", b"HTTP/1.1 200\r\n",
+    b"HTTP/1.1 200 " + b"x" * 8192 + b"\r\n", b"HTTP/1.0 200 OK\r\n",
+    b"HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 200 OK\r\n", b"HTTP/1.1 302 Found\r\n",
+])
+def test_status_before_normalization(paths, monkeypatch, status):
+    activate()
+    messages = deliver(monkeypatch, raw(), status)
+    store = n.NeonAdapter()
+    assert run(store, "id") == "UNKNOWN"
+    assert b"".join(messages).count(b"POST /") == 1
+    held()
+    store.close()
+
+
+@pytest.mark.parametrize("extra", [
+    {"functionResponse": {"name": "unexpected", "response": {}}},
+    {"codeExecutionResult": {"outcome": "OUTCOME_OK", "output": "unexpected"}},
+    {"functionCall": {}}, {"executableCode": {"code": "unexpected"}},
+    {"inlineData": {}}, {"fileData": {}}, {"unknown": None}, {"text": None},
+    {"thought": True}, {"thought": 0}, {"thought": None}, {"thoughtSignature": []},
+])
+def test_mixed_part_never_settles(paths, monkeypatch, extra):
+    activate()
+    body = n.parse(raw())
+    body["candidates"][0]["content"]["parts"][0].update(extra)
+    messages = deliver(monkeypatch, json.dumps(body).encode(), b"HTTP/1.1 200 OK\r\n")
+    store = n.NeonAdapter()
+    assert run(store, "id") == "UNKNOWN"
+    assert b"".join(messages).count(b"POST /") == 1
+    held()
+    gpt = store.bundles("id")["gpt"]
+    result = store.import_record("id", "gpt", dict(nonce="nonce", request_hash=n.digest(gpt),
+                                 output={"status": "COMPLETE", "claims": []}), n.now())
+    assert result["seats"]["gemini"]["status"] == "UNKNOWN"
+    store.close()
+
+
+@pytest.mark.parametrize("status", [b"HTTP/1.1 200 OK\r\n", b"HTTP/1.1 200 \r\n"])
+def test_signed_final_text(paths, monkeypatch, status):
+    activate()
+    body = n.parse(raw())
+    content = body["candidates"][0]["content"]
+    content["role"] = "model"
+    content["parts"][0].update(thought=False, thoughtSignature="YWJj")
+    messages = deliver(monkeypatch, json.dumps(body).encode(), status)
+    store = n.NeonAdapter()
+    assert run(store, "id") == "SEALED_AWAITING_INVOICE"
+    assert b"".join(messages).count(b"POST /") == 1
+    assert b.reconcile("id", 2625, 0, 2625) == "VERIFIED"
     store.close()
 
 

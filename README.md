@@ -2,6 +2,8 @@
 
 An **offline, invented-data-only** Python simulator. Ten synthetic seats vote on a frozen event; an independent risk gate decides whether a simulated day buy-limit order may enter. This is a test harness, not a trading recommendation, validated strategy, live data feed or trading system.
 
+Gate D 訂閱優先離線 adapter：`python -m tenseat.subscription --db gate-d-demo.db demo --now 2026-12-21T00:00:00Z`。只支援 fake／recorded、兩席固定 `2/10 REVIEW`；無 API／真 CLI／憑證／M1 橋接。詳見[繁中操作與限制](docs/GATE-D-OFFLINE-zh.md)。
+
 M2 now adds a separate **offline SEC fixture research demo**: `python -m tenseat.research demo`. It writes only its own research database, uses fake GPT/Gemini-shaped transports and reports `REVIEW / coverage 2/10`; see [M2 scope, commands and limitations](docs/M2-OFFLINE.md). M1 commands and account behavior below are unchanged.
 
 There are no network clients, API keys, broker SDKs, real holdings, real orders, schedulers or deployment components. `FAKE` and all bundled evidence, events, votes and bars are invented. GitHub hosting of this source is separate from running the simulator.

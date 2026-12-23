@@ -1,0 +1,125 @@
+# Gate D 單次 Neon API（預設關閉）
+
+只限 synthetic fixture 的 Gemini skeptic 席。原 [訂閱離線流程](GATE-D-OFFLINE-zh.md) 不會呼叫本模組，GPT 席仍只匯入 recorded。兩席封存後才揭示，固定 **2/10 REVIEW**，不接 M1、交易、回測、排程或 Gate E。API 回應只有本機綁定，無供應商簽章。不得向模型提供帳戶、金鑰或個人資料。正式試跑須等獨立覆核及授權。
+
+## 核價與預算
+
+2026-12-23 凍結 [neon-standard-20261223-v1](../tenseat/neon-v1.json)，canonical SHA256 為 `8ae417f4bef3e502454cb599d71b8f07d480043d96a5988afde6d99aac1c8036`。三項依據如下。
+
+1. [Google 標準價格](https://aistudio.google.com/docs/pricing#gemini-4-neon) 每百萬輸入 USD 3、輸出含推理 USD 15。按全價保守計算，不預扣快取折扣或贈額。
+2. [Neon 模型規格](https://docs.cloud.google.com/gemini/platform/models/guides/gemini-4-neon?hl=en) 統一上下文 1,048,576 tokens 含推理及答案。支援 LOW / MEDIUM / HIGH / XHIGH，預設 HIGH。這裡固定 LOW，無 thinkingBudget，maxOutputTokens 固定 512。送出前限制 JSON 為 32,000 bytes，直接預留整個模型上限作輸入，連同輸出另加 512，故不依賴字元估算、不需 countTokens 或其他預先付費呼叫。
+3. [GenerateContent REST](https://aistudio.google.com/api-reference/generate-content) 固定 HTTPS POST 至 generativelanguage.googleapis.com/v1beta/models/gemini-4-neon:generateContent，預設 standard，單一候選、無工具、搜尋、續寫、重導、重試或背景工作。讀取最多 65,536 bytes，socket 操作逾時 30 秒，不保證整段執行時間。只接受 STOP 單一文字 JSON，解碼後 canonical 上限 8,000 bytes。總數須等於 prompt + thoughts + candidates，只計一次。缺欄或非預期回應保留預算，超限、模型或費率層異常等 BREACH 阻止新預留。
+
+所有金額以整數微美元記錄。USD 5 = 5,000,000。持有人先前手動兩次合計輸入 78、推理 83、答案 2，稅前估算 1,509 微美元，未核實扣款。**至少預留 10,000**，若先前費用或其他共用支出上界更高須向上調整。固定 run 為 gate-d-owner-20261223。每次最壞稅前 3,153,408，加本機選定的 50% 緩衝後預留 **4,730,112**。緩衝並非 Google 收費規則。
+
+每次送出前須人工核實官方定價、適用專案、帳戶幣別、稅、匯兌、最低扣款、四捨五入、預付自動增值及其他費用。必須能證明每次最終額外美元現金上界不超過上述預留，且無其他未涵蓋用途。無法確定、價格有變、共用帳戶仍在消費或要保證供應商全帳戶封頂時，**停止，不傳確認旗標**。本機無法讀取即時價格或限制其他終端、帳戶、主機或帳單。凍結檔缺失或內容變更會阻擋。價格更新須另行覆核並保留原預算歷史。
+
+### 預留後還能做甚麼
+
+歷史額為 10,000 時，首筆送出後只餘 259,888 微美元。**一次 Neon 加一份已錄 GPT**（假設 GPT 無新增現金）可以完成兩席流程。取得並核實首筆最終帳單之前，無法再送第二筆 Neon。UNKNOWN 可能永久占用預留。歷史額超過 269,888 時連第一筆也不能送。512 tokens 是否足以產出有用答案仍待驗。
+
+### 啟用及復原界線
+
+1. 固定 Windows 持有人帳本為 `C:/Users/VisMed/.tenseat-neon-v1.sqlite`，獨立歷史錨點為 `C:/Users/VisMed/AppData/Local/tenseat-neon-activation-v1.sqlite`。兩者不依賴 USERPROFILE、工作目錄或席位 DB。
+2. 首次啟用與日常 CLI 分離。只限持有人已審計確認從未啟用此 run，並在外部留存 run、歷史費用上界、所有未結風險、日期與核准證據時，由維護人員單獨調用 `tenseat.neon_budget.activate_once(run, prior, audit_sha256)`。最後一項是該外部紀錄的 SHA256 小寫十六進位摘要，用於追查，無法自行驗證核准人的身份。任何一檔已存在均拒絕啟用。本輪沒有建立真實帳本或啟用紀錄。
+3. 每次交易先鎖帳本再鎖錨點，核對啟用識別碼、審計摘要、序號及四表內容摘要。更新時先以 FULL 提交獨立歷史快照摘要，再提交帳本，兩步完成才可送出。兩次提交間中斷會使兩檔不一致，後續流程即停。只回退一檔、半完成啟用、舊版無錨帳本或缺檔均不得重建或自動遷移。
+4. **缺失、不一致或來源不明即停用**。保存兩檔及外部證據，逐筆對照席位意圖、供應商帳單與歷史預留，未解決項目仍按全額保留。復原須獨立審計原 run 並保存完整累計風險，沒有自動復原或重設預算命令。兩檔全失也不得推定是首次啟用。相同權限者刻意刪除所有證據、同時還原兩份一致的舊備份或改寫程式，無法只靠本機檔案防止。
+
+## PowerShell 操作
+
+1. setup 只檢查已啟用的帳本及歷史金額。下例只適用於原先已核定 10,000 時。任何錯誤立即停止。
+
+```powershell
+$py = '.venv/Scripts/python.exe'
+& $py -m tenseat.neon setup --confirmed-prior-micro 10000
+if ($LASTEXITCODE -ne 0) { throw '停止並審計原帳本' }
+& $py -m tenseat.neon balance
+if ($LASTEXITCODE -ne 0) { throw '停止並審計原帳本' }
+```
+
+2. 建立獨立席位 DB，使用公開且唯一的識別字。檢閱兩份 bundle，只交付各席自己的內容。不要用任何 M1 或研究庫。
+
+```powershell
+$id = 'neon-synthetic-01'
+$db = 'neon-synthetic-01.db'
+$deadline = [DateTime]::UtcNow.AddHours(1).ToString('o')
+& $py -m tenseat.neon prepare --db $db --identity $id --nonce ([guid]::NewGuid().ToString()) --deadline $deadline
+```
+
+3. 完成所有人工核實後，在持有人同一 PowerShell 視窗執行一次。若已有環境變數可略過輸入。不要把值貼到聊天、參數、檔案、命令歷史或除錯工具。停用 HTTP 追蹤、程序監控記錄和第三方 Python audit hooks，避免攔截標頭。請求只用 x-goog-api-key。下例結束時會移除該視窗的環境變數。
+
+```powershell
+try {
+  if (-not $env:GEMINI_API_KEY) {
+    $secret = Read-Host 'Gemini API key' -AsSecureString
+    $env:GEMINI_API_KEY = [System.Net.NetworkCredential]::new('', $secret).Password
+    $secret.Dispose()
+  }
+  & $py -m tenseat.neon send --db $db --identity $id --enable-neon-api --verified-price neon-standard-20261223-v1 --verified-cash-bound
+} finally {
+  Remove-Item Env:GEMINI_API_KEY -ErrorAction SilentlyContinue
+}
+& $py -m tenseat.neon balance
+```
+
+4. 由 [原流程](GATE-D-OFFLINE-zh.md) 製作 GPT 記錄。確認 send 程序已結束才可 recover 中斷的 INTENT。任何失敗先查 balance 和席位狀態，禁止換 ID 重送同一工作。席位 INTENT 先落盤，再以 BEGIN IMMEDIATE 檢查全局累計和唯一 identity、寫入預留及請求雜湊，提交後才送出。兩庫非同一交易，中斷可造成無扣款的 UNKNOWN 或多留預算。未完成預留結算的請求一律保留全額，沒有自動釋放。
+
+```powershell
+& $py -m tenseat.subscription --db $db --identity $id import --seat gpt --response gpt-record.json --now ([DateTime]::UtcNow.ToString('o'))
+& $py -m tenseat.subscription --db $db --identity $id report
+```
+
+5. balance 的 used 包含歷史預留、已核實現金及全部未結預留。gross 是稅前用量估算，billed_gross、verified_credits、actual_cash 以持有人逐筆核實的最終帳單為準。只有 METERED 且可確切歸因時才填三個整數，依次為最終原價、已核實抵扣、包含所有費用的美元現金。沒有最終帳單就保持空白，不得以估算填入。原價不符、抵扣超額、現金低於淨額或超出原價加緩衝會永久記錄 BREACH。UNKNOWN 不可透過此命令釋放。核實後只計實付，不能再次結算。
+
+```powershell
+& $py -m tenseat.neon invoice --identity $id --verified-final-gross-credit-cash $grossMicro $creditMicro $cashMicro
+& $py -m tenseat.neon balance
+```
+
+## 回應與核帳限制
+
+本機 HTTPS 傳輸只接受單次 HTTP/1.1 200 回應。以標準庫 HTTPResponse 子類在 `_read_status` 限讀原始狀態列，最多 8,192 bytes（含 CRLF）。固定版本和狀態碼間用一個空格，200 後也須一個空格，允許空白原因文字。拒絕帶正號或前置零的狀態碼、畸形版本、單 LF、控制字元、過長狀態列及中間回應。未通過原始驗證的已解析物件一律拒絕。未來更換 Python 版本須重測這個標準庫內部方法。
+
+只處理一個 STOP 候選，一個最終文字 part。content 只接受 parts 和可省略的 model 角色。part 只接受字串 text、可省略的布林 thought=false 及可省略的字串 thoughtSignature。簽章僅視為不透明中繼資料，不儲存或回送。推理片段、函式呼叫或回應、程式碼或執行結果、內嵌或檔案資料及其他未知 part 欄位，即使伴隨合法 text 也一律拒絕。這些異常均封存 UNKNOWN，保留全額，不得核帳，不會執行內容或自動重送。
+
+只收單一有效 Content-Length 且實收相符的內容，或有完整結尾的標準 chunked 傳輸。拒絕長度衝突、截斷、未指明邊界、壓縮、分塊擴充及尾欄位。可選用量須為非負整數，排除布林及浮點，快取不得超過輸入，工具用量必須為零。若提供明細，僅接受與對應總量相符的純文字明細。未知用量來源或矛盾資料保留全額，不可核帳。
+
+## 原版 f6a049d 離線驗證（2026-12-23）
+
+基線 1ebd43b37ed471aec80439226cddc007890ce1b2，既有 tests/conftest.py 阻擋 DNS 和 socket。原 390 項獨立通過（99.64 秒），合跑 419 項通過（131.22 秒），含新增 29 項。凍結 input_inventory 33 項全部吻合。另以臨時目錄、假環境與假 POST 走 CLI main，setup → prepare → send → balance → invoice → balance，used 從 4,740,112 變為 10,410（模擬原價 432、抵扣 32、實付 410）。沒有執行真模型、查詢帳戶、核實供應商帳單或獨立覆核。
+
+```powershell
+$env:PYTHONTZPATH='C:/Users/VisMed/miniconda3/pkgs/tzdata-2025b-h04d1e81_0/share/zoneinfo'
+.venv/Scripts/python -m pytest -q --ignore=tests/test_neon.py --ignore=tests/test_neon_review.py
+.venv/Scripts/python -m pytest -q
+.venv/Scripts/python -c "import hashlib,json,pathlib;d=json.load(open('testing/sections-v2/summary.json',encoding='utf8'))['input_inventory'];print(len(d),[k for k,v in d.items() if hashlib.sha256((pathlib.Path('.sec-local')/k).read_bytes()).hexdigest()!=v])"
+```
+
+## 獨立覆核後修正（2026-12-23）
+
+以 f6a049d9899ca4bd947937516b979f25b5f69eb9 及覆核者的 probe.py、sitecustomize.py 暫存副本先重現。修正後的副本只調整臨時錨點、首次啟用和預期拒絕的例外處理。下表的數字均為離線假請求及微美元風險，沒有實扣。
+
+| 情境 | 修正前 | 修正後 |
+| --- | --- | --- |
+| 逾時後移走帳本，再 setup 並換 ID | 兩次 POST，風險 9,470,224 | setup、再啟用及新派送均拒絕，僅原一次 POST，風險 4,740,112 |
+| HTTP 200 完整 JSON 但宣告多 100 bytes | METERED，核帳 VERIFIED | UNKNOWN，核帳拒絕，保留 4,740,112 |
+| 輸入 500、快取 501、工具 false | METERED，核帳 VERIFIED | UNKNOWN，核帳拒絕，保留 4,740,112 |
+| 同名輸入單價 999 後接 3 | 通過 | 拒絕重複鍵 |
+
+六程序同時預留仍然一勝五拒。合法回應仍先封存，匯入 GPT 後 VALID、2/10 REVIEW、M1 0。模擬核帳 2,625 後合計 12,625。凍結價格檔及 4,730,112 預留公式均未變更。
+
+按上節 PYTHONTZPATH 設定執行 `.venv/Scripts/python -m pytest -q tests/test_neon.py tests/test_neon_review.py` 得 67 passed（3.25 秒）。新增 38 項含原探針情境、真 HTTPResponse 記憶體串流、三程序啟用、兩次提交之間模擬中斷、單檔回退及缺失。全套 `.venv/Scripts/python -m pytest -q` 在 tests/conftest.py 封鎖 socket 下得 457 passed（76.89 秒），包含原有 419 項。重算 33 個歷史 SHA256，全數一致。未測實際斷電、供應商傳輸、真實帳單或同權限全面還原。
+
+## 第二輪 P2 修正驗證（2026-12-23）
+
+在乾淨基線 8dc2ba3579ef5792e356e81453aa69d76c1892d7 以覆核者 probe.py 和 sitecustomize.py 暫存副本重現。所有金額均為假請求的微美元測試值，包含歷史預留 10,000。
+
+| 探針 | 修正前揭示及核帳 | 修正後揭示及核帳 |
+| --- | --- | --- |
+| HTTP/1.1 +200 OK 或 HTTP/1.nonsense 200 OK | VALID，VERIFIED，12,625 | UNKNOWN，拒絕，4,740,112 |
+| text 混入 functionResponse 或 codeExecutionResult | VALID，VERIFIED，12,625 | UNKNOWN，拒絕，4,740,112 |
+| 正常含引用文字，另以訂閱 Adapter 匯入 GPT | VALID，VERIFIED，12,625 | VALID，VERIFIED，12,625 |
+
+原探針的假連線直接建立標準 HTTPResponse，跳過實際 HTTPSConnection 的 response_class。原樣重跑時即使合法回應也因缺少原始驗證被拒。上表修正後結果來自只將探針副本的 `r=http.client.HTTPResponse(...)` 改為 `r=self.response_class(...)`，其餘位元流及帳本檢查不變。合法回應在另一席封存前不揭示，之後維持 2/10 REVIEW、M1 0。六程序競爭啟用和預留各一勝五拒，提交中斷與單檔回退仍封鎖。帳本、定價和每次 USD 4.730112 預留不變。
+
+新增 26 項測試沿用真實 HTTPSConnection 的 request/getresponse 路徑，僅以記憶體 socket 及假 TLS context 隔離傳輸。按上節 PYTHONTZPATH 執行 `.venv/Scripts/python -m pytest -q tests/test_neon_review.py tests/test_neon.py` 得 93 passed（3.86 秒）。封鎖 socket 全套 `.venv/Scripts/python -m pytest -q` 得 483 passed（74.61 秒），含原 457 項。歷史 SHA256 33/33 一致。未測供應商實際傳輸、模型或帳單。

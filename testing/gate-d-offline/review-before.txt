@@ -1,0 +1,74 @@
+FFFFFFFFFF                                                               [100%]
+================================== FAILURES ===================================
+_ test_rejected_import_identity_replay_restart_and_conflict[100-2026-12-21T00:00:00Z-OUTPUT_LIMIT] _
+tests\test_subscription_review.py:35: in test_rejected_import_identity_replay_restart_and_conflict
+    a.import_record('r', 'gpt', value, now)
+tenseat\subscription.py:216: in import_record
+    self.seal(identity, seat, record['output'], now)
+tenseat\subscription.py:158: in seal
+    raise ValueError('SEALED_CONFLICT')
+E   ValueError: SEALED_CONFLICT
+_ test_rejected_import_identity_replay_restart_and_conflict[8000-2026-12-23T00:00:00Z-TIMEOUT] _
+tests\test_subscription_review.py:35: in test_rejected_import_identity_replay_restart_and_conflict
+    a.import_record('r', 'gpt', value, now)
+tenseat\subscription.py:216: in import_record
+    self.seal(identity, seat, record['output'], now)
+tenseat\subscription.py:158: in seal
+    raise ValueError('SEALED_CONFLICT')
+E   ValueError: SEALED_CONFLICT
+_______________ test_small_cap_unknown_and_timeout_controls[1] ________________
+tests\test_subscription_review.py:57: in test_small_cap_unknown_and_timeout_controls
+    assert report['seats']['gpt']['status'] == 'UNKNOWN'
+E   AssertionError: assert 'OUTPUT_LIMIT' == 'UNKNOWN'
+E
+E     - UNKNOWN
+E     + OUTPUT_LIMIT
+_______________ test_small_cap_unknown_and_timeout_controls[10] _______________
+tests\test_subscription_review.py:57: in test_small_cap_unknown_and_timeout_controls
+    assert report['seats']['gpt']['status'] == 'UNKNOWN'
+E   AssertionError: assert 'OUTPUT_LIMIT' == 'UNKNOWN'
+E
+E     - UNKNOWN
+E     + OUTPUT_LIMIT
+_________ test_no_seal_or_recovery_before_intent_after_restart[seal] __________
+tests\test_subscription_review.py:70: in test_no_seal_or_recovery_before_intent_after_restart
+    with pytest.raises(ValueError, match='INTENT_TIME_ORDER'):
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   Failed: DID NOT RAISE <class 'ValueError'>
+________ test_no_seal_or_recovery_before_intent_after_restart[recover] ________
+tests\test_subscription_review.py:70: in test_no_seal_or_recovery_before_intent_after_restart
+    with pytest.raises(ValueError, match='INTENT_TIME_ORDER'):
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   Failed: DID NOT RAISE <class 'ValueError'>
+_ test_intent_seal_and_deadline_boundaries[2026-12-21T00:00:00Z-2026-12-21T00:00:00Z-VALID] _
+tests\test_subscription_review.py:91: in test_intent_seal_and_deadline_boundaries
+    assert payload['intent_at'] == start
+           ^^^^^^^^^^^^^^^^^^^^
+E   KeyError: 'intent_at'
+_ test_intent_seal_and_deadline_boundaries[2026-12-21T08:00:00+08:00-2026-12-21T00:00:00Z-VALID] _
+tests\test_subscription_review.py:91: in test_intent_seal_and_deadline_boundaries
+    assert payload['intent_at'] == start
+           ^^^^^^^^^^^^^^^^^^^^
+E   KeyError: 'intent_at'
+_ test_intent_seal_and_deadline_boundaries[2026-12-22T00:00:00Z-2026-12-22T08:00:00+08:00-VALID] _
+tests\test_subscription_review.py:91: in test_intent_seal_and_deadline_boundaries
+    assert payload['intent_at'] == start
+           ^^^^^^^^^^^^^^^^^^^^
+E   KeyError: 'intent_at'
+_ test_intent_seal_and_deadline_boundaries[2026-12-21T00:00:00Z-2026-12-22T00:00:00.000001Z-TIMEOUT] _
+tests\test_subscription_review.py:91: in test_intent_seal_and_deadline_boundaries
+    assert payload['intent_at'] == start
+           ^^^^^^^^^^^^^^^^^^^^
+E   KeyError: 'intent_at'
+=========================== short test summary info ===========================
+FAILED tests/test_subscription_review.py::test_rejected_import_identity_replay_restart_and_conflict[100-2026-12-21T00:00:00Z-OUTPUT_LIMIT]
+FAILED tests/test_subscription_review.py::test_rejected_import_identity_replay_restart_and_conflict[8000-2026-12-23T00:00:00Z-TIMEOUT]
+FAILED tests/test_subscription_review.py::test_small_cap_unknown_and_timeout_controls[1]
+FAILED tests/test_subscription_review.py::test_small_cap_unknown_and_timeout_controls[10]
+FAILED tests/test_subscription_review.py::test_no_seal_or_recovery_before_intent_after_restart[seal]
+FAILED tests/test_subscription_review.py::test_no_seal_or_recovery_before_intent_after_restart[recover]
+FAILED tests/test_subscription_review.py::test_intent_seal_and_deadline_boundaries[2026-12-21T00:00:00Z-2026-12-21T00:00:00Z-VALID]
+FAILED tests/test_subscription_review.py::test_intent_seal_and_deadline_boundaries[2026-12-21T08:00:00+08:00-2026-12-21T00:00:00Z-VALID]
+FAILED tests/test_subscription_review.py::test_intent_seal_and_deadline_boundaries[2026-12-22T00:00:00Z-2026-12-22T08:00:00+08:00-VALID]
+FAILED tests/test_subscription_review.py::test_intent_seal_and_deadline_boundaries[2026-12-21T00:00:00Z-2026-12-22T00:00:00.000001Z-TIMEOUT]
+10 failed in 1.20s

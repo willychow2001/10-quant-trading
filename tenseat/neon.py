@@ -824,11 +824,15 @@ def _classify_error(stage, exc, diag):
     return "INTERNAL_ERROR"
 
 
-def manifests():
+def manifests(envelope=budget.DEFAULT_ENVELOPE):
+    spec = budget._envelope_spec(envelope)
     gemini = manifest("gemini", "neon-api")
+    params = {"thinkingLevel": "LOW", "maxOutputTokens": spec["max_output"],
+              "candidateCount": 1, "tier": "standard", "price": budget.VERSION}
+    if envelope == budget.SMALL_ENVELOPE:
+        params["envelope"] = budget.SMALL_ENVELOPE
     gemini.update(model=budget.MODEL, provenance="NEON_API_LOCAL_UNATTESTED",
-                  parameters={"thinkingLevel": "LOW", "maxOutputTokens": budget.OUTPUT,
-                              "candidateCount": 1, "tier": "standard", "price": budget.VERSION})
+                  parameters=params)
     gemini["cost"].update(api_cash="SEE_SEPARATE_LEDGER")
     return {"gemini": gemini, "gpt": manifest("gpt", "recorded")}
 
@@ -838,7 +842,10 @@ class NeonAdapter(Adapter):
 
     @staticmethod
     def _validate_manifest(value, seat):
-        if canonical(value) != canonical(manifests()[seat]):
+        encoded = canonical(value)
+        allowed = (canonical(manifests(budget.DEFAULT_ENVELOPE)[seat]),
+                   canonical(manifests(budget.SMALL_ENVELOPE)[seat]))
+        if encoded not in allowed:
             raise ValueError("CONTROL")
 
 
@@ -846,15 +853,18 @@ def now():
     return datetime.now(timezone.utc).isoformat()
 
 
-def wire(bundle):
+def wire(bundle, *, envelope=budget.DEFAULT_ENVELOPE):
+    spec = budget._envelope_spec(envelope)
     text = ("Return only one JSON object with status and claims. Follow the prompt field. "
             + canonical(bundle))
     body = {"contents": [{"role": "user", "parts": [{"text": text}]}],
-            "generationConfig": {"candidateCount": 1, "maxOutputTokens": budget.OUTPUT,
+            "generationConfig": {"candidateCount": 1, "maxOutputTokens": spec["max_output"],
                                  "thinkingConfig": {"thinkingLevel": "LOW"},
                                  "responseMimeType": "application/json"}}
     data = canonical(body).encode()
-    if len(data) > 32000:
+    if len(data) > spec["max_wire_bytes"]:
+        raise ValueError("INPUT")
+    if envelope == budget.SMALL_ENVELOPE and any(not (0x20 <= byte <= 0x7e) for byte in data):
         raise ValueError("INPUT")
     return data
 
@@ -1028,7 +1038,8 @@ def _check_optional(u, prompt, answer):
             raise ValueError("DETAILS")
 
 
-def meter(response):
+def meter(response, *, envelope=budget.DEFAULT_ENVELOPE):
+    spec = budget._envelope_spec(envelope)
     diag = _ACTIVE_DIAG.get()
     if diag is not None and isinstance(response, dict):
         diag["model_match"] = response.get("modelVersion") == budget.MODEL
@@ -1062,10 +1073,10 @@ def meter(response):
         if diag is not None:
             diag["error"] = "USAGE_BREACH"
         return None
-    for field, limit in (("totalTokenCount", budget.CONTEXT),
-                         ("promptTokenCount", budget.CONTEXT),
-                         ("thoughtsTokenCount", budget.OUTPUT),
-                         ("candidatesTokenCount", budget.OUTPUT)):
+    for field, limit in (("totalTokenCount", spec["max_total"]),
+                         ("promptTokenCount", spec["max_input"]),
+                         ("thoughtsTokenCount", spec["max_output"]),
+                         ("candidatesTokenCount", spec["max_output"])):
         if type(u.get(field)) is int and u[field] > limit:
             if diag is not None:
                 diag["error"] = "USAGE_LIMIT_BREACH"
@@ -1074,12 +1085,17 @@ def meter(response):
                                      "candidatesTokenCount", "totalTokenCount"))
     if any(type(n) is not int or n < 0 for n in (p, t, a, total)):
         raise ValueError("USAGE")
-    if p + t + a != total or t + a > budget.OUTPUT or not p or not a:
+    gross = p * 3 + (t + a) * 15
+    if p + t + a != total or t + a > spec["max_output"] or not p or not a or gross > spec["max_pre_buffer"]:
         if diag is not None:
-            diag["error"] = "USAGE_LIMIT_BREACH" if t + a > budget.OUTPUT else "USAGE_BREACH"
+            diag["error"] = (
+                "USAGE_LIMIT_BREACH"
+                if (t + a > spec["max_output"] or gross > spec["max_pre_buffer"])
+                else "USAGE_BREACH"
+            )
         return None
     _check_optional(u, p, a)
-    return p, t, a, p * 3 + (t + a) * 15
+    return p, t, a, gross
 
 
 def output(response, key):
@@ -1129,29 +1145,41 @@ def output(response, key):
     return value
 
 
-def dispatch(store, identity, *, enabled=False, verified_price=None, cash_bound=False, diag_path=None):
+def dispatch(store, identity, *, enabled=False, verified_price=None, cash_bound=False,
+             diag_path=None, envelope=None, verified_small_price=None):
     if enabled is not True or cash_bound is not True:
         return "DISABLED"
+    chosen = budget.DEFAULT_ENVELOPE if envelope is None else envelope
+    if type(chosen) is not str or chosen not in budget.ENVELOPES:
+        return "BLOCKED"
     try:
-        return _dispatch(store, identity, verified_price, diag_path=diag_path)
+        return _dispatch(store, identity, verified_price, diag_path=diag_path,
+                         envelope=chosen, verified_small_price=verified_small_price)
     except Exception:
         return "BLOCKED_OR_UNKNOWN"
 
 
-def _dispatch(store, identity, version, *, diag_path=None):
+def _dispatch(store, identity, version, *, diag_path=None,
+              envelope=budget.DEFAULT_ENVELOPE, verified_small_price=None):
     budget.verify_price(version)
+    if envelope == budget.SMALL_ENVELOPE:
+        budget.verify_small_price(verified_small_price)
+        budget.validate_small_identity(identity)
     bundles = store.bundles(identity)
     bundle = bundles["gemini"]
+    bundle_env = bundle["manifest"]["parameters"].get("envelope", budget.DEFAULT_ENVELOPE)
+    if bundle_env != envelope:
+        raise ValueError("ENVELOPE_MISMATCH")
     # Reconstruct both bundles from the fixed synthetic fixture before spending.
     check = NeonAdapter()
     try:
-        expected = check.freeze(identity, bundle["nonce"], fixture(), manifests(),
+        expected = check.freeze(identity, bundle["nonce"], fixture(), manifests(envelope),
                                 deadline=bundle["deadline"])
         if canonical(expected) != canonical(bundles) or instant(now()) > instant(bundle["deadline"]):
             raise ValueError("BINDING")
     finally:
         check.close()
-    data = wire(bundle)
+    data = wire(bundle, envelope=envelope)
     key = os.environ.get("GEMINI_API_KEY", "")
     if not re.fullmatch(r"[A-Za-z0-9._-]{20,256}", key) or key.encode() in data:
         return "BLOCKED"
@@ -1245,7 +1273,7 @@ def _dispatch(store, identity, version, *, diag_path=None):
         if diag is not None:
             diag["stage"] = "RESERVE"
             diag["transport"] = "NOT_SENT"
-        budget.reserve(identity, digest(bundle), digest(data))
+        budget.reserve(identity, digest(bundle), digest(data), envelope=envelope)
         reserved = True
         # Persist crash-recovery marker immediately after reserve commits.
         persist_in_progress()
@@ -1263,7 +1291,7 @@ def _dispatch(store, identity, version, *, diag_path=None):
         response = parse(raw_bytes)
         if diag is not None:
             diag["stage"] = "METER"
-        usage = meter(response)
+        usage = meter(response, envelope=envelope)
         if usage is None:
             breach_err = (
                 diag["error"]
@@ -1346,10 +1374,13 @@ def main():
         if action == "prepare":
             sub.add_argument("--nonce", required=True)
             sub.add_argument("--deadline", required=True)
+            sub.add_argument("--envelope", choices=tuple(budget.ENVELOPES), default=budget.DEFAULT_ENVELOPE)
         elif action == "send":
             sub.add_argument("--enable-neon-api", action="store_true", required=True)
             sub.add_argument("--verified-price", required=True)
             sub.add_argument("--verified-cash-bound", action="store_true", required=True)
+            sub.add_argument("--envelope", choices=tuple(budget.ENVELOPES), default=budget.DEFAULT_ENVELOPE)
+            sub.add_argument("--verified-small-price")
     args = parser.parse_args()
     if args.action == "setup":
         budget.setup(args.confirmed_prior_micro)
@@ -1368,9 +1399,10 @@ def main():
     store = NeonAdapter(args.db)
     try:
         if args.action == "prepare":
-            return store.freeze(args.identity, args.nonce, fixture(), manifests(), deadline=args.deadline)
+            return store.freeze(args.identity, args.nonce, fixture(), manifests(args.envelope), deadline=args.deadline)
         return dispatch(store, args.identity, enabled=args.enable_neon_api,
-                        verified_price=args.verified_price, cash_bound=args.verified_cash_bound)
+                        verified_price=args.verified_price, cash_bound=args.verified_cash_bound,
+                        envelope=args.envelope, verified_small_price=args.verified_small_price)
     finally:
         store.close()
 

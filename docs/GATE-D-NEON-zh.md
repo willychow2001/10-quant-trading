@@ -197,3 +197,44 @@ $env:PYTHONTZPATH='C:/Users/VisMed/miniconda3/pkgs/tzdata-2025b-h04d1e81_0/share
 - `_acquire_diag_lock` 於 `_try_lock_fd(fd)` 回傳 `"CONTENDED"` 時，無論 `created` 為 `True` 或 `False`，皆禁止呼叫 `_cleanup_failed_create`；一律關閉 `fd` 並於 `deadline` 內重試，避免 Windows 建鎖者丟失 `FINAL` 與 POSIX 刪除活躍持有者鎖檔。
 - `_cleanup_failed_create` 於 POSIX（`_msvcrt is None`）且 `locked=False` 時絕不無鎖呼叫 `unlink`（僅關閉 `fd`；真正孤兒鎖檔由下一位寫入者取得 `flock` 後於持鎖期間安全回收）。
 - 非阻擋觀察（P3-1）：Windows 極端多執行緒高頻讀取風暴下，`os.replace` 可能因 NTFS 共享衝突回傳 `PermissionError` 而安全 fail-closed（`store.last_diag` 保留完整、不遮蔽權威狀態、零殘留）。未擴充重試範圍。
+
+## 小額信封閘門與獨立第二次試跑腳本（Item 52，離線實作，待獨立 Neon 覆核，禁止執行）
+
+> **禁止執行聲明**：本節僅記錄離線實作與測試結果。**零專案 API 呼叫**，原 Item 47（e581）`UNKNOWN` 維持全額鎖定 `4,730,112` 微美元（含 `prior=10,000`，`used=4,740,112`，`remaining=259,888`，`actual_cash=null`，永久未核帳）。**獨立 Neon 覆核 PASS 與持有人另行核准真實試跑前，禁止執行任何真實呼叫或複製到其他裝置（其他裝置一律 OFFLINE ONLY）。**
+
+### 為何保留 `full-v1` 並新增 opt-in `small-v1`
+
+- 既有預設 `full-v1` 單筆預留 `4,730,112` 微美元，在累計 USD 5 上限（`5,000,000`）下已餘 `259,888`，無法再送第二筆。
+- 不得調降歷史 `HOLD`、不得重設 `prior`、不得重新啟用或另開新帳本/裝置/預算身分。
+- 新增凍結檔 [neon-small-v1.json](../tenseat/neon-small-v1.json)（`neon-small-20261228-v1`，canonical SHA256 `45c698a967652da60bea4a6fcb834bf4ebd01b5c994a4c6a36c9fa03f0723b01`），**完全不動**原 `neon-v1.json`（`8ae417f4...`）、原 4 張帳本表結構、trigger 或 `anchor.history` 快照格式。
+- 透過既有 `holds.amount` 區分信封（`4,730,112` = `full-v1`、`64,512` = `small-v1`），搭配 `manifest.parameters.envelope="small-v1"` 雙重綁定，同一帳本與獨立錨點執行 `BEGIN IMMEDIATE` 累計原子預留與跨重啟持久化冪等。
+
+### 小額上限精確整數／`Decimal` 推導與誠實界線
+
+| 項目 | 數值 | 說明 |
+| --- | ---: | --- |
+| 凍結單價（標準層，含推理） | `3` / `15` 微美元/token | 引用 `neon-v1.json`（`8ae417f4...`） |
+| `SMALL_MAX_WIRE_BYTES` | `2,048` bytes | 僅允許固定 synthetic 純 7-bit printable ASCII JSON（實際 `small-v1` wire 為 `~1,969` bytes；無 tools/search/cache/batch/systemInstruction/responseSchema） |
+| 位元組保守上限（`1 tok/B`） | `2,048` tokens | byte-fallback tokenizer 下 ASCII 最壞 1 byte = 1 token |
+| 系統/結構/思考/特殊 token 預留 | `6,144` tokens | 額外 3 倍 wire 長度裕度（合計 `4×` 最大 wire） |
+| `SMALL_INPUT`（`meter` 硬上限） | `8,192` tokens | 實測回傳若超過即永久 `BREACH` |
+| `SMALL_OUTPUT`（推理＋答案合計） | `512` tokens | `maxOutputTokens=512`、`thinkingLevel="LOW"`、`candidateCount=1` |
+| `SMALL_TOTAL` | `8,704` tokens | `8,192 + 512` |
+| 稅前最壞總額（無浮點） | `32,256` 微美元 | `8,192 × 3 + 512 × 15 = 24,576 + 7,680` |
+| 本機保守緩衝（稅/匯/進位/費用） | `2/1`（`+100%`） | 本機保守假設，**非 Google 收費規則** |
+| **`SMALL_HOLD`（單筆預留）** | **`64,512` 微美元** | USD `0.064512`，低於目標上限 `100,000` 微美元 |
+| 預留後累計 `used` | `4,804,624` 微美元 | `10,000 + 4,730,112 + 64,512` |
+| 預留後剩餘 `remaining` | `195,376` 微美元 | `5,000,000 - 4,804,624` |
+
+> **誠實界線（非供應商證明）**：因本輪離線範圍禁用 `countTokens` API 且供應商未於本機公開 `gemini-4-neon` 完整詞彙表與內部包裝 token 數，`8,192` tokens 標記為 `CONSERVATIVE_ENGINEERING_BOUND_NOT_VENDOR_PROOF`（保守工程界線，**非**供應商數學保證）。事後 `meter()` 與帳本 `record()`／`balance()` 雙重強制檢查；任一超限即寫入永久 `BREACH` 並停用新預留。未來正式預檢仍須人工核實最新定價、稅務、匯率、最低收費、自動增值與跨裝置共用消費，本機無法提供帳戶級封頂保證。
+
+### 獨立操作腳本 `scripts/Neon-Small-Once-v1.ps1`
+
+- 僅限原機 Windows 原工作樹（檢查 `.git` `CreationTimeUtc.Ticks`、Python `3.13.14`、禁用 `PYTHONPATH`/`PYTHONHOME`/`SSLKEYLOGFILE`），其他裝置僅離線。
+- 綁定分支 `feat/gate-d-neon-small-budget`、已核准程式碼 commit SHA（`git diff --quiet <CODE_SHA> HEAD -- tenseat/`）與 8 檔 LF-normalized SHA256，使用安全記憶體載入器（無專案路徑於 `sys.path`，免疫陳舊/毒化 `.pyc`）。
+- **絕不呼叫 `activate_once()`**；透過 `small_preflight_existing()` 強制驗證既有 `LEDGER` 與 `ANCHOR` 完整一致、原 `neon-synthetic-01` `4,730,112` `UNKNOWN` 未核帳保留中、且新身分（預設 `neon-synthetic-small-01`）尚未被使用。
+- 讀取既有忽略之 `.env`（`lstat`/`fstat`、單一硬連結、拒 reparse point、`<= 4,096` bytes、相容含句點不透明金鑰），不顯示/不修改 `.env`，所有退出路徑清除 `GEMINI_API_KEY`。
+- 啟用持久診斷旁檔（`neon-diag-v1`），輸出有界無秘密 JSON 摘要（`<= 4,096` bytes，`actual_cash: null`）。
+- 要求明確互動確認 **`SMALL 64512`**（刻意不同於舊 v3 `CASH 10000`），無自動重試、重導、備援、新預算或實付保證。
+- 區分「另案核准之第二次試跑」（`SEPARATELY_AUTHORIZED_SECOND_ATTEMPT`）與「重試原身分 `neon-synthetic-01`」（雙重封鎖）。
+

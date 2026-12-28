@@ -1,0 +1,28 @@
+{
+  "version": "neon-small-20261228-v1",
+  "envelope": "small-v1",
+  "base_price_version": "neon-standard-20261223-v1",
+  "base_price_pin": "8ae417f4bef3e502454cb599d71b8f07d480043d96a5988afde6d99aac1c8036",
+  "model": "gemini-4-neon",
+  "tier": "standard",
+  "input_micro_usd": 3,
+  "output_including_thinking_micro_usd": 15,
+  "max_wire_bytes": 2048,
+  "byte_to_token_factor": 1,
+  "special_overhead_tokens": 6144,
+  "max_input_tokens": 8192,
+  "max_output_tokens": 512,
+  "max_total_tokens": 8704,
+  "pre_buffer_max_micro_usd": 32256,
+  "buffer_numerator": 2,
+  "buffer_denominator": 1,
+  "reserve_micro_usd": 64512,
+  "target_ceiling_micro_usd": 100000,
+  "token_bound_status": "CONSERVATIVE_ENGINEERING_BOUND_NOT_VENDOR_PROOF",
+  "assumptions": [
+    "single small synthetic printable ASCII JSON payload only; no tools, search, cache, batch, systemInstruction, responseSchema, or context reuse",
+    "max_input_tokens = max_wire_bytes * 1 + 6144 special/system/schema/thinking overhead reserve (NOT a vendor tokenizer proof; countTokens forbidden offline)",
+    "buffer_numerator/buffer_denominator = 2/1 (+100% local margin for tax/FX/rounding/fees; NOT a Google billing rule)",
+    "live preflight must re-verify pricing, tax, FX, rounding, minimum charges, top-ups, and shared spend; no account-wide cap guarantee"
+  ]
+}

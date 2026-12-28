@@ -361,3 +361,135 @@ def test_small_budget_remains_blocked_and_subscription_isolated(tmp_path, monkey
         text=True,
     ).strip()
     assert out == "OK"
+
+
+def test_p1_2_path_aliases_ads_extended_sidecars_and_dotdot_junction(tmp_path, monkeypatch):
+    fake_ledger = tmp_path / "ledger.sqlite"
+    fake_anchor = tmp_path / "anchor.sqlite"
+    fake_ledger.write_bytes(b"fake-ledger")
+    fake_anchor.write_bytes(b"fake-anchor")
+    monkeypatch.setattr(b, "LEDGER", fake_ledger)
+    monkeypatch.setattr(b, "ANCHOR", fake_anchor)
+
+    calls = []
+
+    def sender(*_):
+        calls.append(1)
+        return _ok_body(100)
+
+    # 1. Completed state + ADS bypass MUST be blocked (zero second call).
+    once = tmp_path / "once_state.json"
+    assert ct.measure_count_tokens(state_path=once, mode="mock", **AUTH_ARGS, transport=sender)["status"] == "MEASURED"
+    ads_paths = [
+        f"{fake_ledger}:ct_ads",
+        f"{once}:bypass",
+        f"\\\\?\\{fake_ledger}",
+        f"\\\\.\\{fake_ledger}",
+        f"{fake_ledger}-journal",
+        f"{fake_ledger}-wal",
+        f"{fake_ledger}-shm",
+        f"{fake_ledger}.lock",
+        str(tmp_path / f".{fake_ledger.name}.lock"),
+        str(tmp_path / "CON.json"),
+        str(tmp_path / "trail.json."),
+        str(tmp_path / "trail.json "),
+        str(tmp_path / "bad\x00.json"),
+    ]
+    for bad in ads_paths:
+        assert ct.measure_count_tokens(state_path=bad, mode="mock", **AUTH_ARGS, transport=sender)["status"] == "BLOCKED", bad
+        assert ct.read_state(bad) is None, bad
+    assert len(calls) == 1
+
+    # 2. '..' traversing an NTFS junction MUST be rejected BEFORE abspath folding.
+    real = tmp_path / "real"
+    real.mkdir()
+    junc = tmp_path / "junc"
+    mkj = subprocess.run(["cmd", "/c", "mklink", "/J", str(junc), str(real)], capture_output=True)
+    if mkj.returncode == 0:
+        try:
+            trav = f"{junc}\\..\\real\\ct_trav.json"
+            assert ct.measure_count_tokens(state_path=trav, mode="mock", **AUTH_ARGS, transport=sender)["status"] == "BLOCKED"
+            assert not (real / "ct_trav.json").exists()
+        finally:
+            subprocess.run(["cmd", "/c", "rmdir", str(junc)], capture_output=True)
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize("tamper", [
+    {"authorizes_generation": True},
+    {"billing_guarantee": True},
+    {"measurement_only": False},
+    {"measurement_valid": "CANARY_NOT_BOOL"},
+    {"total_tokens": "CANARY_FAKE_COUNT"},
+    {"total_tokens": 0},
+    {"total_tokens": ct._TOTAL_TOKENS_MAX + 1},
+    {"http_status": "CANARY_999"},
+    {"http_status": 99},
+    {"ct_hash": "CANARY_BAD_HASH"},
+    {"fee_note": "CANARY_GUARANTEED_FREE"},
+    {"plan_version": "other-plan"},
+    {"model": "models/other"},
+    {"endpoint_path": "/v1beta/models/other:countTokens"},
+    {"auth_mode": "QUERY_KEY"},
+    {"meets_or_exceeds_current_cache_floor_4096": True},  # inconsistent with total_tokens=150
+    {"exceeds_prototype_input_assumption_8192": True},
+    {"unexpected_cached_tokens": True},
+    {"truncated": True},
+])
+def test_p1_3_read_state_rejects_tampered_fields_and_canaries(tmp_path, tamper):
+    state = tmp_path / "tamper.json"
+    ct.measure_count_tokens(state_path=state, mode="mock", **AUTH_ARGS, transport=lambda *_: _ok_body(150))
+    obj = json.loads(state.read_text("utf-8"))
+    obj.update(tamper)
+    state.write_text(json.dumps(obj), "utf-8")
+    assert ct.read_state(state) is None
+    assert ct.main(["status", "--state", str(state)]) is None
+
+
+def test_p2_1_huge_total_tokens_rejected_and_truncation_never_measured(tmp_path):
+    # Exact Neon probe_c: 2,100-digit integer (<= 8,192 B response) MUST fail truthfully.
+    huge_raw = b'{"totalTokens":' + b"9" * 2100 + b"}"
+    assert len(huge_raw) <= ct.MAX_RESPONSE_BYTES
+    state = tmp_path / "huge.json"
+    res = ct.measure_count_tokens(state_path=state, mode="mock", **AUTH_ARGS, transport=lambda *_: huge_raw)
+    assert res["status"] == "FAILED"
+    assert res["measurement_valid"] is False
+    assert res["error"] == "TOTAL_TOKENS_INVALID"
+    assert "total_tokens" not in res
+    assert ct.read_state(state)["status"] == "FAILED"
+
+    # Exactly at bound+1 also fails.
+    over_raw = json.dumps({"totalTokens": ct._TOTAL_TOKENS_MAX + 1}).encode("utf-8")
+    state2 = tmp_path / "over.json"
+    res2 = ct.measure_count_tokens(state_path=state2, mode="mock", **AUTH_ARGS, transport=lambda *_: over_raw)
+    assert res2["status"] == "FAILED" and res2["error"] == "TOTAL_TOKENS_INVALID"
+
+    # Forced truncation fallback MUST downgrade to FAILED / measurement_valid=False.
+    built = ct.build_fixed_request()
+    rec = ct._base_record(built, "2026-12-28T19:00:00+00:00")
+    rec.update(phase="FINAL", status="MEASURED", measurement_valid=True, error="NONE",
+               total_tokens=100, attempt_utc="2026-12-28T19:00:00+00:00")
+    # Artificially exceed MAX_STATE_BYTES via valid allowed field size? Use small MAX_STATE_BYTES via monkeypatch.
+    old_max = ct.MAX_STATE_BYTES
+    try:
+        ct.MAX_STATE_BYTES = 200
+        safe = ct._safe_record(rec)
+    finally:
+        ct.MAX_STATE_BYTES = old_max
+    assert safe["truncated"] is True
+    assert safe["status"] == "FAILED"
+    assert safe["measurement_valid"] is False
+    assert safe["error"] == "INTERNAL_ERROR"
+
+
+def test_p3_create_marker_oserror_returns_blocked(tmp_path, monkeypatch):
+    def boom(*_a, **_k):
+        raise PermissionError("read-only dir")
+
+    monkeypatch.setattr(ct, "_create_once_marker", boom)
+    res = ct.measure_count_tokens(state_path=tmp_path / "ro.json", mode="mock", **AUTH_ARGS,
+                                  transport=lambda *_: _ok_body(100))
+    assert res["status"] == "BLOCKED"
+    assert res["error"] == "STATE_CREATE_FAILED"
+    assert res["calls"] == 0
+

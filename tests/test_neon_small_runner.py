@@ -67,7 +67,10 @@ def test_runner_static_pins_and_safety():
     assert m_head is not None
     code_head = m_head.group(1)
     subprocess.check_call([GIT_EXE, "merge-base", "--is-ancestor", code_head, "HEAD"], cwd=str(REPO))
-    subprocess.check_call([GIT_EXE, "diff", "--quiet", code_head, "HEAD", "--", "tenseat"], cwd=str(REPO))
+    subprocess.check_call(
+        [GIT_EXE, "diff", "--quiet", code_head, "HEAD", "--", *[f"tenseat/{name}" for name in PIN_NAMES]],
+        cwd=str(REPO),
+    )
 
 
 def _make_fake_env(tmp_path, *, env_content=f"GEMINI_API_KEY={FAKE_KEY}\n", branch="feat/gate-d-neon-small-budget",

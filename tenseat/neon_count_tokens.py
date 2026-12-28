@@ -43,6 +43,14 @@ EXPECTED_CT_HASH = "e5e8a018caf50d289ae26b8d841073a69fbd8851037588e577f0a0880437
 
 CACHE_FLOOR_4096 = 4_096
 PROTOTYPE_INPUT_ASSUMPTION_8192 = 8_192
+_TOTAL_TOKENS_MAX = 1_000_000_000_000
+_WIN_RESERVED_DEVICES = frozenset({
+    "CON", "PRN", "AUX", "NUL",
+    *(f"COM{i}" for i in range(1, 10)),
+    *(f"LPT{i}" for i in range(1, 10)),
+})
+_WIN_DRIVE_RE = re.compile(r"^[A-Za-z]:[\\/]")
+_AUTH_SIDECAR_SUFFIXES = ("", "-journal", "-wal", "-shm", ".lock")
 
 _KEY_RE = re.compile(r"[A-Za-z0-9._-]{20,256}")
 ALLOWED_RESPONSE_KEYS = frozenset({
@@ -236,7 +244,7 @@ def parse_and_validate_response(raw_bytes, key=None):
     if "totalTokens" not in obj:
         raise ValueError("TOTAL_TOKENS_INVALID")
     total = obj["totalTokens"]
-    if type(total) is not int or total <= 0:
+    if type(total) is not int or not 1 <= total <= _TOTAL_TOKENS_MAX:
         raise ValueError("TOTAL_TOKENS_INVALID")
     cached = None
     if "cachedContentTokenCount" in obj:
@@ -255,18 +263,80 @@ def parse_and_validate_response(raw_bytes, key=None):
     }
 
 
+def _forbidden_authority_paths():
+    paths = set()
+    for auth in (budget.LEDGER, budget.ANCHOR):
+        base = os.path.abspath(os.fspath(auth))
+        base_p = Path(base)
+        for suffix in _AUTH_SIDECAR_SUFFIXES:
+            candidate = base + suffix
+            paths.add(os.path.normcase(os.path.abspath(candidate)))
+            paths.add(os.path.normcase(os.path.realpath(candidate)))
+        dot_lock = str(base_p.with_name(f".{base_p.name}.lock"))
+        paths.add(os.path.normcase(os.path.abspath(dot_lock)))
+        paths.add(os.path.normcase(os.path.realpath(dot_lock)))
+    return paths
+
+
+def _check_raw_windows_path(raw_str):
+    if not raw_str or "\x00" in raw_str or any(ord(c) < 0x20 for c in raw_str):
+        raise ValueError("UNSAFE_STATE_PATH")
+    # Reject Win32 extended/device prefixes before any normalization.
+    if raw_str.startswith(("\\\\?\\", "\\\\.\\", "//?/", "//./")):
+        raise ValueError("UNSAFE_STATE_PATH")
+    # Reject NTFS ADS colons outside a leading Windows drive designator.
+    colon_rest = raw_str[2:] if _WIN_DRIVE_RE.match(raw_str) else raw_str
+    if ":" in colon_rest:
+        raise ValueError("UNSAFE_STATE_PATH")
+    # Reject trailing spaces/dots and Windows reserved device names on path segments.
+    body = raw_str[3:] if _WIN_DRIVE_RE.match(raw_str) else raw_str
+    for seg in re.split(r"[\\/]+", body):
+        if not seg or seg in (".", ".."):
+            continue
+        if seg.endswith((" ", ".")):
+            raise ValueError("UNSAFE_STATE_PATH")
+        stem = seg.split(".", 1)[0].upper()
+        if stem in _WIN_RESERVED_DEVICES:
+            raise ValueError("UNSAFE_STATE_PATH")
+
+
 def _check_state_path_safe(state_path):
     if state_path is None:
         raise ValueError("UNSAFE_STATE_PATH")
-    p = Path(os.path.abspath(os.fspath(state_path)))
+    try:
+        raw_str = os.fspath(state_path)
+    except TypeError:
+        raise ValueError("UNSAFE_STATE_PATH") from None
+    if type(raw_str) is not str:
+        raise ValueError("UNSAFE_STATE_PATH")
+    _check_raw_windows_path(raw_str)
+    # Check lexical link / '..' junction traversal BEFORE abspath folding.
+    if budget._has_link_component(raw_str):
+        raise ValueError("UNSAFE_STATE_PATH")
+    p = Path(os.path.abspath(raw_str))
     if budget._has_link_component(p) or budget._has_link_component(p.parent):
         raise ValueError("UNSAFE_STATE_PATH")
     if not p.parent.is_dir() or p.is_dir():
         raise ValueError("UNSAFE_STATE_PATH")
-    # Never share a file path with spending authority.
-    for auth in (budget.LEDGER, budget.ANCHOR):
-        if os.path.normcase(os.path.abspath(os.fspath(auth))) == os.path.normcase(str(p)):
-            raise ValueError("UNSAFE_STATE_PATH")
+    forbidden = _forbidden_authority_paths()
+    if (os.path.normcase(str(p)) in forbidden
+            or os.path.normcase(os.path.realpath(str(p))) in forbidden):
+        raise ValueError("UNSAFE_STATE_PATH")
+    try:
+        target_st = os.lstat(str(p))
+    except FileNotFoundError:
+        target_st = None
+    except OSError:
+        raise ValueError("UNSAFE_STATE_PATH") from None
+    if target_st is not None:
+        target_id = (target_st.st_dev, target_st.st_ino)
+        for fpath in forbidden:
+            try:
+                fst = os.lstat(fpath)
+            except OSError:
+                continue
+            if (fst.st_dev, fst.st_ino) == target_id:
+                raise ValueError("UNSAFE_STATE_PATH")
     return p
 
 
@@ -328,15 +398,15 @@ def _safe_record(record):
     return {
         "schema": SCHEMA,
         "plan_version": PLAN_VERSION,
-        "phase": out["phase"],
-        "status": out["status"],
-        "measurement_valid": out["measurement_valid"],
+        "phase": "FINAL",
+        "status": "FAILED",
+        "measurement_valid": False,
         "measurement_only": True,
         "billing_guarantee": False,
         "authorizes_generation": False,
         "ct_hash": neon._hex64(out.get("ct_hash")),
         "transport": out["transport"],
-        "error": out["error"],
+        "error": "INTERNAL_ERROR" if out["error"] == "NONE" else out["error"],
         "truncated": True,
     }
 
@@ -354,6 +424,110 @@ def _create_once_marker(path, record):
         stream.flush()
         os.fsync(stream.fileno())
     return True
+
+
+def _validate_state_obj(obj):
+    if not isinstance(obj, dict) or not set(obj).issubset(_ALLOWED_STATE_KEYS):
+        return None
+    for req in (
+        "schema", "plan_version", "phase", "status", "measurement_valid",
+        "measurement_only", "billing_guarantee", "authorizes_generation",
+        "transport", "error",
+    ):
+        if req not in obj:
+            return None
+    if obj["schema"] != SCHEMA or obj["plan_version"] != PLAN_VERSION:
+        return None
+    if obj["phase"] not in ("IN_PROGRESS", "FINAL"):
+        return None
+    if obj["status"] not in _STATUS_ENUM:
+        return None
+    if obj["transport"] not in _TRANSPORT_ENUM:
+        return None
+    if obj["error"] not in _ERROR_ENUM:
+        return None
+    if (type(obj["measurement_valid"]) is not bool
+            or obj["measurement_only"] is not True
+            or obj["billing_guarantee"] is not False
+            or obj["authorizes_generation"] is not False):
+        return None
+    const_checks = {
+        "model": MODEL_RESOURCE,
+        "endpoint_path": ENDPOINT_PATH,
+        "auth_mode": "HEADER_X_GOOG_API_KEY_ONLY",
+        "cache_floor_note": _CACHE_FLOOR_NOTE,
+        "fee_note": _FEE_NOTE,
+        "token_bound_note": _TOKEN_BOUND_NOTE,
+    }
+    for k, expected in const_checks.items():
+        if k in obj and obj[k] != expected:
+            return None
+    for hkey in ("request_hash", "wire_hash", "ct_hash"):
+        if hkey in obj and obj[hkey] is not None and neon._hex64(obj[hkey]) is None:
+            return None
+    if "wire_bytes" in obj and (type(obj["wire_bytes"]) is not int or not 0 <= obj["wire_bytes"] <= 32_000):
+        return None
+    if "ct_bytes" in obj and (type(obj["ct_bytes"]) is not int or not 0 <= obj["ct_bytes"] <= MAX_CT_REQUEST_BYTES):
+        return None
+    for tkey in ("attempt_utc", "recorded_utc"):
+        if tkey in obj and obj[tkey] is not None and neon._opt_utc(obj[tkey]) is None:
+            return None
+    if "elapsed_ms" in obj and (type(obj["elapsed_ms"]) is not int or not 0 <= obj["elapsed_ms"] <= 86_400_000):
+        return None
+    if "http_version" in obj and obj["http_version"] not in (None, "HTTP/1.0", "HTTP/1.1"):
+        return None
+    if "http_status" in obj:
+        hs = obj["http_status"]
+        if hs is not None and (type(hs) is not int or not 100 <= hs <= 599):
+            return None
+    if "framing_code" in obj and obj["framing_code"] not in neon._FRAMING_ENUM:
+        return None
+    if "response_bytes" in obj and obj["response_bytes"] is not None:
+        if type(obj["response_bytes"]) is not int or not 0 <= obj["response_bytes"] <= 65_536:
+            return None
+    if "total_tokens" in obj:
+        tv = obj["total_tokens"]
+        if type(tv) is not int or not 1 <= tv <= _TOTAL_TOKENS_MAX:
+            return None
+    if "cached_content_token_count" in obj and obj["cached_content_token_count"] is not None:
+        cv = obj["cached_content_token_count"]
+        if type(cv) is not int or not 0 <= cv <= _TOTAL_TOKENS_MAX:
+            return None
+    for bkey in (
+        "unexpected_cached_tokens",
+        "meets_or_exceeds_current_cache_floor_4096",
+        "exceeds_prototype_input_assumption_8192",
+    ):
+        if bkey in obj and type(obj[bkey]) is not bool:
+            return None
+    if "truncated" in obj and obj["truncated"] is not True:
+        return None
+    if obj["status"] == "MEASURED":
+        if (obj["phase"] != "FINAL"
+                or obj["measurement_valid"] is not True
+                or obj["error"] != "NONE"
+                or obj.get("truncated") is True
+                or "total_tokens" not in obj):
+            return None
+        total = obj["total_tokens"]
+        if (obj.get("meets_or_exceeds_current_cache_floor_4096") is not (total >= CACHE_FLOOR_4096)
+                or obj.get("exceeds_prototype_input_assumption_8192") is not (total > PROTOTYPE_INPUT_ASSUMPTION_8192)):
+            return None
+        cached = obj.get("cached_content_token_count")
+        if cached is not None:
+            if cached > total or obj.get("unexpected_cached_tokens") is not (cached > 0):
+                return None
+        elif "unexpected_cached_tokens" in obj and obj["unexpected_cached_tokens"] is not False:
+            return None
+    else:
+        if obj["measurement_valid"] is not False:
+            return None
+    rendered = canonical(obj)
+    if len(rendered.encode("utf-8")) > MAX_STATE_BYTES:
+        return None
+    if any(not (0x20 <= ord(ch) <= 0x7e) for ch in rendered):
+        return None
+    return obj
 
 
 def read_state(state_path):
@@ -391,21 +565,7 @@ def read_state(state_path):
         obj = json.loads(data.decode("utf-8"), object_pairs_hook=budget.unique)
     except Exception:
         return None
-    if not isinstance(obj, dict) or obj.get("schema") != SCHEMA:
-        return None
-    if not set(obj).issubset(_ALLOWED_STATE_KEYS):
-        return None
-    if obj.get("phase") not in ("IN_PROGRESS", "FINAL"):
-        return None
-    if obj.get("status") not in _STATUS_ENUM:
-        return None
-    if obj.get("transport") not in _TRANSPORT_ENUM:
-        return None
-    if obj.get("error") not in _ERROR_ENUM:
-        return None
-    if any(not (0x20 <= ord(ch) <= 0x7e) for ch in canonical(obj)):
-        return None
-    return obj
+    return _validate_state_obj(obj)
 
 
 def _finalize_marker(path, record, expected_ct_hash):
@@ -495,7 +655,11 @@ def measure_count_tokens(*, state_path, mode="disabled", enabled=False, owner_ap
     attempt_utc = _utc_now()
     t0 = time.monotonic()
     record = _base_record(built, attempt_utc)
-    if not _create_once_marker(p, record):
+    try:
+        created = _create_once_marker(p, record)
+    except OSError:
+        return {"status": "BLOCKED", "error": "STATE_CREATE_FAILED", "measurement_valid": False, "calls": 0}
+    if not created:
         return {"status": "ALREADY_ATTEMPTED", "measurement_valid": False, "calls": 0}
 
     diag = {

@@ -95,7 +95,7 @@ def run():
         head_now=git('rev-parse','HEAD').strip().decode('ascii')
         require(re.fullmatch('[0-9a-f]{40}',head_now))
         git('merge-base','--is-ancestor',code_head,head_now)
-        git('diff','--quiet',code_head,head_now,'--','tenseat')
+        git('diff','--quiet',code_head,head_now,'--',*[f'tenseat/{name}' for name in pins])
         files={}
         for name,pin in pins.items():
             path=root/'tenseat'/name

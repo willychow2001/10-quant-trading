@@ -1,6 +1,7 @@
 """Explicit, single-shot Gate D Neon path. Never imported by subscription."""
 import argparse
 import contextvars
+import errno
 import http.client
 import json
 import os
@@ -12,6 +13,15 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
+try:
+    import msvcrt as _msvcrt
+except ImportError:
+    _msvcrt = None
+try:
+    import fcntl as _fcntl
+except ImportError:
+    _fcntl = None
+
 from . import neon_budget as budget
 from .research.common import canonical, digest, instant
 from .subscription import Adapter, fixture, manifest
@@ -20,7 +30,6 @@ DIAG_SCHEMA = "neon-diag-v1"
 MAX_DIAG_BYTES = 1024
 _USAGE_INT_MAX = 1_000_000_000_000
 _LOCK_TIMEOUT_SEC = 2.0
-_LOCK_STALE_SEC = 30.0
 _OS = os
 _LINK_REPARSE_TAGS = frozenset({
     getattr(stat, "IO_REPARSE_TAG_SYMLINK", 0xA000000C),
@@ -202,14 +211,13 @@ def _has_link_component(path):
     except TypeError:
         return True
     raw = Path(raw_str)
-    # Check raw lexical prefixes before any '..' segment as well as abspath prefixes.
+    # Check every cumulative lexical prefix across any '..' segments (POSIX & Windows)
+    # as well as the lexically normalized abspath prefixes.
     if ".." in raw.parts:
         prefix = None
         for part in raw.parts:
-            if part == "..":
-                break
             prefix = Path(part) if prefix is None else prefix / part
-            if _check_one_path_link(prefix, allow_missing=False):
+            if _check_one_path_link(prefix, allow_missing=True):
                 return True
     abs_path = Path(_OS.path.abspath(raw_str))
     if _check_one_path_link(abs_path, allow_missing=True):
@@ -453,66 +461,234 @@ def read_diag(path, expected_identity=None):
     return obj
 
 
+def _try_lock_fd(fd):
+    """Acquire non-blocking exclusive OS lock on fd. Return 'OK', 'CONTENDED', or 'ERROR'."""
+    if _msvcrt is not None:
+        try:
+            _msvcrt.locking(fd, _msvcrt.LK_NBLCK, 1)
+            return "OK"
+        except OSError as exc:
+            if exc.errno in (errno.EACCES, errno.EAGAIN, errno.EDEADLK):
+                return "CONTENDED"
+            return "ERROR"
+    if _fcntl is not None:
+        try:
+            _fcntl.flock(fd, _fcntl.LOCK_EX | _fcntl.LOCK_NB)
+            return "OK"
+        except OSError as exc:
+            if exc.errno in (errno.EACCES, errno.EAGAIN, getattr(errno, "EWOULDBLOCK", errno.EAGAIN)):
+                return "CONTENDED"
+            return "ERROR"
+    return "ERROR"
+
+
+def _unlock_fd(fd):
+    if _msvcrt is not None:
+        try:
+            _msvcrt.locking(fd, _msvcrt.LK_UNLCK, 1)
+        except OSError:
+            pass
+    elif _fcntl is not None:
+        try:
+            _fcntl.flock(fd, _fcntl.LOCK_UN)
+        except OSError:
+            pass
+
+
+def _unlink_if_same(lock_str, expected_id):
+    lstat_fn = getattr(os, "lstat", _OS.lstat)
+    unlink_fn = getattr(os, "unlink", _OS.unlink)
+    try:
+        lst = lstat_fn(lock_str)
+        if (not stat.S_ISREG(lst.st_mode) or lst.st_nlink != 1
+                or _is_link_stat(lst) or (lst.st_dev, lst.st_ino) != expected_id):
+            return
+        unlink_fn(lock_str)
+    except OSError:
+        pass
+
+
+def _cleanup_failed_create(lock_str, fd, *, locked=False):
+    """Clean up a newly O_EXCL-created lock fd on fstat/lock failure without racing."""
+    lstat_fn = getattr(os, "lstat", _OS.lstat)
+    close_fn = getattr(os, "close", _OS.close)
+    own_id = None
+    try:
+        lst = lstat_fn(lock_str)
+        if stat.S_ISREG(lst.st_mode) and lst.st_nlink == 1 and not _is_link_stat(lst):
+            own_id = (lst.st_dev, lst.st_ino)
+    except OSError:
+        own_id = None
+    if _msvcrt is not None:
+        # Windows pins the open handle against deletion; close first, then unlink if same inode.
+        if locked:
+            _unlock_fd(fd)
+        try:
+            close_fn(fd)
+        except OSError:
+            pass
+        if own_id is not None:
+            _unlink_if_same(lock_str, own_id)
+    else:
+        # POSIX: unlink while still holding lock/fd, then unlock and close.
+        if own_id is not None:
+            _unlink_if_same(lock_str, own_id)
+        if locked:
+            _unlock_fd(fd)
+        try:
+            close_fn(fd)
+        except OSError:
+            pass
+
+
 def _acquire_diag_lock(lock_path):
-    """Acquire an exclusive sibling lock file via O_CREAT|O_EXCL with bounded wait."""
-    lock_str = str(lock_path)
+    """Acquire an OS-kernel-locked sibling lock file, held open until release.
+
+    Never unlinks another holder's lock by age. Crash recovery relies on the OS
+    kernel releasing byte-range/flock locks automatically when a process exits.
+    On any link, hardlink, inode mismatch, or lock error, fail closed (return None).
+    """
+    if _msvcrt is None and _fcntl is None:
+        return None
+    lock_str = _OS.fspath(lock_path)
     lstat_fn = getattr(os, "lstat", _OS.lstat)
     fstat_fn = getattr(os, "fstat", _OS.fstat)
-    unlink_fn = getattr(os, "unlink", _OS.unlink)
     close_fn = getattr(os, "close", _OS.close)
+    no_follow = getattr(os, "O_NOFOLLOW", getattr(_OS, "O_NOFOLLOW", 0))
     deadline = time.monotonic() + _LOCK_TIMEOUT_SEC
     while True:
         if _has_link_component(lock_path):
             return None
+        created = False
+        pre_stat = None
         try:
-            fd = os.open(lock_str, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            fd = os.open(lock_str, os.O_WRONLY | os.O_CREAT | os.O_EXCL | no_follow, 0o600)
+            created = True
         except FileExistsError:
             try:
-                lst = lstat_fn(lock_str)
-                age = time.time() - lst.st_mtime
-                if (stat.S_ISREG(lst.st_mode) and lst.st_nlink == 1
-                        and not _is_link_stat(lst) and age > _LOCK_STALE_SEC):
-                    lst2 = lstat_fn(lock_str)
-                    if (lst2.st_dev, lst2.st_ino) == (lst.st_dev, lst.st_ino):
-                        try:
-                            unlink_fn(lock_str)
-                        except OSError:
-                            pass
-                        continue
+                pre_stat = lstat_fn(lock_str)
+            except FileNotFoundError:
+                if time.monotonic() >= deadline:
+                    return None
+                continue
             except OSError:
-                pass
-            if time.monotonic() >= deadline:
                 return None
-            time.sleep(0.005)
+            if not stat.S_ISREG(pre_stat.st_mode) or pre_stat.st_nlink != 1 or _is_link_stat(pre_stat):
+                return None
+            try:
+                fd = os.open(lock_str, os.O_WRONLY | no_follow)
+            except FileNotFoundError:
+                if time.monotonic() >= deadline:
+                    return None
+                continue
+            except PermissionError:
+                if time.monotonic() >= deadline:
+                    return None
+                time.sleep(0.005)
+                continue
+            except OSError:
+                return None
         except OSError:
             return None
-        else:
-            try:
-                fst = fstat_fn(fd)
-                lock_id = (fst.st_dev, fst.st_ino)
-            except OSError:
-                lock_id = None
-            finally:
+
+        # Verify fd identity before locking. Never keep an orphan lock on fstat failure.
+        try:
+            fst = fstat_fn(fd)
+        except OSError:
+            if created:
+                _cleanup_failed_create(lock_str, fd, locked=False)
+            else:
                 try:
                     close_fn(fd)
                 except OSError:
                     pass
-            return lock_id
+            return None
+        lock_id = (fst.st_dev, fst.st_ino)
+        if (not stat.S_ISREG(fst.st_mode) or fst.st_nlink != 1
+                or (pre_stat is not None and (pre_stat.st_dev, pre_stat.st_ino) != lock_id)):
+            if created:
+                _cleanup_failed_create(lock_str, fd, locked=False)
+            else:
+                try:
+                    close_fn(fd)
+                except OSError:
+                    pass
+            return None
+
+        lock_state = _try_lock_fd(fd)
+        if lock_state != "OK":
+            if created:
+                _cleanup_failed_create(lock_str, fd, locked=False)
+                return None
+            try:
+                close_fn(fd)
+            except OSError:
+                pass
+            if lock_state == "CONTENDED" and time.monotonic() < deadline:
+                time.sleep(0.005)
+                continue
+            return None
+
+        # Re-verify path still points to the exact same inode after acquiring the OS lock
+        # (defends against POSIX unlink-on-release races while another waiter held the old inode).
+        try:
+            if _has_link_component(lock_path):
+                _unlock_fd(fd)
+                try:
+                    close_fn(fd)
+                except OSError:
+                    pass
+                return None
+            post_stat = lstat_fn(lock_str)
+        except FileNotFoundError:
+            _unlock_fd(fd)
+            try:
+                close_fn(fd)
+            except OSError:
+                pass
+            if time.monotonic() < deadline:
+                continue
+            return None
+        except OSError:
+            _unlock_fd(fd)
+            try:
+                close_fn(fd)
+            except OSError:
+                pass
+            return None
+        if (not stat.S_ISREG(post_stat.st_mode) or post_stat.st_nlink != 1
+                or _is_link_stat(post_stat) or (post_stat.st_dev, post_stat.st_ino) != lock_id):
+            _unlock_fd(fd)
+            try:
+                close_fn(fd)
+            except OSError:
+                pass
+            if time.monotonic() < deadline:
+                continue
+            return None
+        return fd, lock_id
 
 
-def _release_diag_lock(lock_path, lock_id):
-    lock_str = str(lock_path)
-    lstat_fn = getattr(os, "lstat", _OS.lstat)
-    unlink_fn = getattr(os, "unlink", _OS.unlink)
-    try:
-        if lock_id is not None:
-            lst = lstat_fn(lock_str)
-            if (not stat.S_ISREG(lst.st_mode) or lst.st_nlink != 1
-                    or _is_link_stat(lst) or (lst.st_dev, lst.st_ino) != lock_id):
-                return
-        unlink_fn(lock_str)
-    except OSError:
-        pass
+def _release_diag_lock(lock_path, lock_handle):
+    fd, lock_id = lock_handle
+    lock_str = _OS.fspath(lock_path)
+    close_fn = getattr(os, "close", _OS.close)
+    if _msvcrt is not None:
+        # Windows: keep fd open until unlock; any concurrent opener blocks our unlink cleanly.
+        _unlock_fd(fd)
+        try:
+            close_fn(fd)
+        except OSError:
+            pass
+        _unlink_if_same(lock_str, lock_id)
+    else:
+        # POSIX: unlink while still holding the exclusive lock, then unlock and close.
+        _unlink_if_same(lock_str, lock_id)
+        _unlock_fd(fd)
+        try:
+            close_fn(fd)
+        except OSError:
+            pass
 
 
 def _write_diag(target, record):
@@ -520,7 +696,7 @@ def _write_diag(target, record):
         return False
     tmp = None
     lock_path = None
-    lock_id = None
+    lock_handle = None
     try:
         raw_str = _OS.fspath(target)
         if not raw_str or "\x00" in raw_str:
@@ -535,10 +711,8 @@ def _write_diag(target, record):
         if len(payload) > MAX_DIAG_BYTES:
             return False
         lock_path = p.with_name(f".{p.name}.lock")
-        lock_id = _acquire_diag_lock(lock_path)
-        if lock_id is None and _has_link_component(lock_path):
-            return False
-        if lock_id is None:
+        lock_handle = _acquire_diag_lock(lock_path)
+        if lock_handle is None:
             return False
         # Re-check under the exclusive lock before any replacement.
         if _has_link_component(p) or p.is_dir():
@@ -568,8 +742,11 @@ def _write_diag(target, record):
                 pass
         return False
     finally:
-        if lock_path is not None and lock_id is not None:
-            _release_diag_lock(lock_path, lock_id)
+        if lock_path is not None and lock_handle is not None:
+            try:
+                _release_diag_lock(lock_path, lock_handle)
+            except Exception:
+                pass
 
 
 def _classify_error(stage, exc, diag):

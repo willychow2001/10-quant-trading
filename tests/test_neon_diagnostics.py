@@ -630,6 +630,7 @@ def test_p1_1_transient_read_error_corrupt_and_wrong_id_never_clobbered(tmp_path
 
 
 def test_p1_1_stale_lock_recovered_and_fresh_lock_blocks(tmp_path, monkeypatch):
+    # Abandoned lock file (no live OS lock holder) is recovered safely via kernel lock.
     p = tmp_path / "diag.json"
     lock = p.with_name(f".{p.name}.lock")
     lock.write_text("", encoding="utf-8")
@@ -639,14 +640,194 @@ def test_p1_1_stale_lock_recovered_and_fresh_lock_blocks(tmp_path, monkeypatch):
     assert not lock.exists()
     assert n.read_diag(p, expected_identity="id")["http_status"] == 503
 
-    # Fresh lock blocks concurrent writer without deleting the holder's lock.
+    # Actively held OS kernel lock blocks concurrent writer without deleting holder's lock.
     p2 = tmp_path / "diag2.json"
     lock2 = p2.with_name(f".{p2.name}.lock")
+    holder_fd = os.open(str(lock2), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    assert n._try_lock_fd(holder_fd) == "OK"
+    try:
+        monkeypatch.setattr(n, "_LOCK_TIMEOUT_SEC", 0.05)
+        assert n._write_diag(p2, _diag_record(http_status=503)) is False
+        assert lock2.exists()
+        assert not p2.exists()
+    finally:
+        n._unlock_fd(holder_fd)
+        os.close(holder_fd)
+    lock2.unlink()
+
+
+def test_p3_a_crash_recovery_after_hard_kill(tmp_path):
+    p = tmp_path / "seat.db.neon-diag-crash.json"
+    lock = p.with_name(f".{p.name}.lock")
+    ready = tmp_path / "ready"
+    holder_code = (
+        "import os, sys, time; from pathlib import Path; from tenseat import neon as n; "
+        "fd = os.open(sys.argv[1], os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600); "
+        "assert n._try_lock_fd(fd) == 'OK'; "
+        "Path(sys.argv[2]).write_text('held', encoding='utf-8'); "
+        "time.sleep(30)"
+    )
+    proc = subprocess.Popen([sys.executable, "-B", "-c", holder_code, str(lock), str(ready)])
+    try:
+        deadline = time.monotonic() + 10
+        while not ready.exists() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert ready.exists()
+        # While child holds the lock, writer must fail closed.
+        orig_timeout = n._LOCK_TIMEOUT_SEC
+        n._LOCK_TIMEOUT_SEC = 0.1
+        try:
+            assert n._write_diag(p, _diag_record(http_status=503)) is False
+            assert lock.exists()
+            assert not p.exists()
+        finally:
+            n._LOCK_TIMEOUT_SEC = orig_timeout
+    finally:
+        proc.kill()
+        proc.wait(timeout=5)
+    # After hard crash, OS releases kernel lock immediately; recovery succeeds without age wait.
+    assert lock.exists()
+    assert n._write_diag(p, _diag_record(http_status=503)) is True
+    assert not lock.exists()
+    assert n.read_diag(p, expected_identity="id")["http_status"] == 503
+
+
+def test_p3_a_concurrent_stale_lock_recovery_never_overwrites_final(tmp_path, monkeypatch):
+    p = tmp_path / "seat.db.neon-diag-stale.json"
+    lock = p.with_name(f".{p.name}.lock")
+    lock.write_text("", encoding="utf-8")
+    old = time.time() - 60
+    os.utime(lock, (old, old))
+
+    # Track unlink calls during acquisition: stale recovery must NEVER unlink before winning lock.
+    unlink_calls = []
+    real_unlink = os.unlink
+
+    def spy_unlink(path):
+        unlink_calls.append(Path(path))
+        return real_unlink(path)
+
+    start = threading.Event()
+    outcomes = {}
+
+    monkeypatch.setattr(n, "os", SimpleNamespace(
+        environ={}, open=os.open, fdopen=os.fdopen, fsync=os.fsync, replace=os.replace,
+        lstat=os.lstat, fstat=os.fstat, unlink=spy_unlink, close=os.close,
+        O_WRONLY=os.O_WRONLY, O_CREAT=os.O_CREAT, O_EXCL=os.O_EXCL,
+        O_RDONLY=os.O_RDONLY, O_BINARY=getattr(os, "O_BINARY", 0),
+    ))
+
+    def run_writer(name, status):
+        start.wait(timeout=5)
+        outcomes[name] = n._write_diag(p, _diag_record(http_status=status))
+
+    t1 = threading.Thread(target=run_writer, args=("t1", 503))
+    t2 = threading.Thread(target=run_writer, args=("t2", 429))
+    t3 = threading.Thread(target=run_writer, args=("t3", 500))
+    for t in (t1, t2, t3):
+        t.start()
+    start.set()
+    for t in (t1, t2, t3):
+        t.join(10)
+
+    assert list(outcomes.values()).count(True) == 1
+    assert list(outcomes.values()).count(False) == 2
+    disk = n.read_diag(p, expected_identity="id")
+    assert disk["phase"] == "FINAL"
+    assert disk["http_status"] in (503, 429, 500)
+    assert not list(tmp_path.glob(".*.tmp"))
+    assert not list(tmp_path.glob(".*.lock"))
+
+    # Also test 4 independent subprocesses racing on an aged abandoned lock file.
+    p_mp = tmp_path / "seat.db.neon-diag-stale-mp.json"
+    lock_mp = p_mp.with_name(f".{p_mp.name}.lock")
+    lock_mp.write_text("", encoding="utf-8")
+    os.utime(lock_mp, (old, old))
+    go = tmp_path / "go_stale"
+    worker_code = (
+        "import json, sys, time; from pathlib import Path; from tenseat import neon as n; "
+        "p, go, idx = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3]); "
+        "rec = {'schema': n.DIAG_SCHEMA, 'phase': 'FINAL', 'outcome': 'UNKNOWN', "
+        "'identity_hash': n.digest('id'), 'stage': 'STATUS', 'error': 'HTTP_STATUS_ERROR', "
+        "'transport': 'RESPONSE_RECEIVED', 'http_version': 'HTTP/1.1', 'http_status': 500 + idx, "
+        "'usage_state': 'UNKNOWN'}; "
+        "dl = time.monotonic() + 10; "
+        "\nwhile not go.exists() and time.monotonic() < dl: time.sleep(0.002)\n"
+        "print(json.dumps(n._write_diag(p, rec)))"
+    )
+    procs = [
+        subprocess.Popen([sys.executable, "-B", "-c", worker_code, str(p_mp), str(go), str(i)],
+                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        for i in range(4)
+    ]
+    time.sleep(0.25)
+    go.write_text("go", encoding="utf-8")
+    outs = []
+    for proc in procs:
+        so, se = proc.communicate(timeout=15)
+        assert proc.returncode == 0, se
+        outs.append(json.loads(so.strip()))
+    assert outs.count(True) == 1
+    assert outs.count(False) == 3
+    assert n.read_diag(p_mp, expected_identity="id")["phase"] == "FINAL"
+    assert not lock_mp.exists()
+    assert not list(tmp_path.glob(".*.tmp"))
+
+
+def test_p3_a_fail_closed_when_kernel_lock_unavailable_or_errors(tmp_path, monkeypatch):
+    p = tmp_path / "diag_nocap.json"
+    assert n._write_diag(p, _diag_record(http_status=503)) is True
+    orig_bytes = p.read_bytes()
+    p2 = tmp_path / "diag_new.json"
+    lock2 = p2.with_name(f".{p2.name}.lock")
     lock2.write_text("", encoding="utf-8")
-    monkeypatch.setattr(n, "_LOCK_TIMEOUT_SEC", 0.05)
-    assert n._write_diag(p2, _diag_record(http_status=503)) is False
+
+    # Simulate neither msvcrt nor fcntl available -> fail closed, never unlink or overwrite.
+    monkeypatch.setattr(n, "_msvcrt", None)
+    monkeypatch.setattr(n, "_fcntl", None)
+    assert n._write_diag(p2, _diag_record(http_status=429)) is False
     assert lock2.exists()
     assert not p2.exists()
+    assert n._write_diag(p, _diag_record(http_status=429)) is False
+    assert p.read_bytes() == orig_bytes
+
+
+def test_p3_a_lock_fd_error_fails_closed_and_cleans_orphan(tmp_path, monkeypatch):
+    p = tmp_path / "diag_lockerr.json"
+    lock = p.with_name(f".{p.name}.lock")
+    monkeypatch.setattr(n, "_try_lock_fd", lambda fd: "ERROR")
+    assert n._write_diag(p, _diag_record(http_status=503)) is False
+    assert not lock.exists()
+    assert not p.exists()
+
+
+def test_p3_b_fstat_failure_leaves_no_orphan_lock(tmp_path, monkeypatch):
+    p = tmp_path / "seat.db.neon-diag-fstat.json"
+    lock = p.with_name(f".{p.name}.lock")
+    monkeypatch.setattr(n, "os", SimpleNamespace(
+        environ={}, open=os.open, fdopen=os.fdopen, fsync=os.fsync, replace=os.replace,
+        lstat=os.lstat, fstat=lambda fd: (_ for _ in ()).throw(OSError("fstat fail")),
+        unlink=os.unlink, close=os.close,
+        O_WRONLY=os.O_WRONLY, O_CREAT=os.O_CREAT, O_EXCL=os.O_EXCL,
+        O_RDONLY=os.O_RDONLY, O_BINARY=getattr(os, "O_BINARY", 0),
+    ))
+    assert n._write_diag(p, _diag_record(http_status=503)) is False
+    assert not lock.exists()
+    assert not p.exists()
+
+
+def test_p3_a_hardlinked_stale_lock_protected(tmp_path, monkeypatch):
+    victim = tmp_path / "victim.txt"
+    victim.write_text("DO_NOT_DELETE", encoding="utf-8")
+    p = tmp_path / "seat.db.neon-diag-lockhl.json"
+    lock_hl = p.with_name(f".{p.name}.lock")
+    os.link(victim, lock_hl)
+    old = time.time() - 60
+    os.utime(lock_hl, (old, old))
+    monkeypatch.setattr(n, "_LOCK_TIMEOUT_SEC", 0.05)
+    assert n._write_diag(p, _diag_record(http_status=503)) is False
+    assert lock_hl.exists()
+    assert victim.read_text(encoding="utf-8") == "DO_NOT_DELETE"
 
 
 def test_p1_2_diag_failures_never_mask_authoritative_states(env, monkeypatch):
@@ -804,6 +985,13 @@ def test_p1_3_junction_and_db_hardlink_rejected(tmp_path, monkeypatch):
             assert n.read_diag(junc_sidecar, expected_identity="id") is None
             monkeypatch.setattr(sys, "argv", ["neon", "diag", "--db", str(junc_db), "--identity", "id"])
             assert n.main() is None
+            # Single and double '..' traversals past a junction must both be rejected.
+            sub_dir = tmp_path / "sub"
+            sub_dir.mkdir(exist_ok=True)
+            single_dot = str(tmp_path / "junc_dir" / ".." / "real_dir" / "seat.db")
+            double_dot = str(tmp_path / "sub" / ".." / "junc_dir" / ".." / "real_dir" / "seat.db")
+            assert n._has_link_component(single_dot) is True
+            assert n._has_link_component(double_dot) is True
             # Verify lexical diag_path matches store PRAGMA database_list without resolving junction.
             store = n.NeonAdapter(junc_db)
             try:

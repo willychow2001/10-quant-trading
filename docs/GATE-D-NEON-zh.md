@@ -147,7 +147,7 @@ $env:PYTHONTZPATH='C:/Users/VisMed/miniconda3/pkgs/tzdata-2025b-h04d1e81_0/share
 - **排他鎖、防覆寫、連結防護與不遮蔽權威狀態**：
   1. `budget.reserve` 提交後立即寫入 `phase="IN_PROGRESS"`、`transport="UNKNOWN_0_OR_1"`；若在送出期間崩潰（如 `KeyboardInterrupt`），`recover()` 後仍保留該不確定紀錄與全額預留。
   2. `CONNECT`（含 TLS）失敗誠實標記 `NOT_SENT`；`REQUEST` 起及未讀到狀態列的 `STATUS` 逾時/EOF 一律標記 `UNKNOWN_0_OR_1`；讀到非空原始回應列後標記 `RESPONSE_RECEIVED`。
-  3. 寫入以同目錄專屬 `.lock` 檔（`O_CREAT|O_EXCL`）進行跨程序互斥序列化，並以 `O_CREAT|O_EXCL` 暫存檔、`flush` + `os.fsync` + `os.replace` 原子更新；鎖內重驗既有檔案僅在「不存在」或「同 `identity_hash` 且合法 `IN_PROGRESS`」時允許覆蓋。任何暫時性讀取失敗（如 `PermissionError`）、損毀/非 schema 檔案、不同 `identity_hash`、或已存在的 `FINAL` 一律拒絕寫入。
+  3. 寫入以同目錄專屬 `.lock` 檔搭配作業系統核心排他鎖（Windows `msvcrt.locking(..., LK_NBLCK, 1)`／POSIX `fcntl.flock(..., LOCK_EX|LOCK_NB)`）並**全程保持 `fd` 開啟直到釋放**進行跨執行緒與跨程序互斥序列化；**不使用依賴檔案年齡（mtime）之 `unlink` 搶鎖**，崩潰復原仰賴 OS 核心自動釋放鎖與句柄，鎖取得失敗、`fstat` 失敗、硬連結、符號連結或 inode 不一致一律 fail-closed（`O_EXCL` 新建失敗時安全清除孤兒 `.lock`）。並以 `O_CREAT|O_EXCL` 暫存檔、`flush` + `os.fsync` + `os.replace` 原子更新；鎖內重驗既有檔案僅在「不存在」或「同 `identity_hash` 且合法 `IN_PROGRESS`」時允許覆蓋。任何暫時性讀取失敗（如 `PermissionError`）、損毀/非 schema 檔案、不同 `identity_hash`、或已存在的 `FINAL` 一律拒絕寫入。
   4. **Windows ACL 限制**：Windows NTFS 上 `os.open(..., 0o600)` 不會建立 POSIX 僅限擁有者 ACL，實際權限沿用父目錄 ACL；持有人須自行保護 `seat.db` 所在目錄之 Windows ACL。
   5. **連結與身份綁定防護**：`read_diag`、`_write_diag` 與 CLI `diag` 一律拒絕符號連結（symlink）、Windows NTFS Directory Junction / reparse point（含父目錄）與硬連結（`st_nlink != 1`），並檢查 `lstat`/`fstat` 裝置與 inode 一致；CLI `diag` 改用詞法 `os.path.abspath`（與 SQLite `PRAGMA database_list` 一致，不以 `.resolve()` 隱性穿透連結）。`read_diag` 驗證嚴格白名單、拒絕未知鍵與非 printable ASCII 字元（含 C1 控制與雙向覆寫字元），且 CLI `diag` 強制核對 `identity_hash == sha256(identity)`。
   6. 診斷輔助函式（`diag_path`、`now`、`time.monotonic`、`persist_in_progress`、`finalize`、`_write_diag`）全部獨立捕捉隔離，且依已提交之 `recorded_state` 維護一致性，**絕不遮蔽權威 `UNKNOWN` / `BREACH` / `SEALED_AWAITING_INVOICE`、不遺留未封存 `INTENT`、不釋放預留、不重試、不捏造帳務**。
@@ -177,3 +177,16 @@ $env:PYTHONTZPATH='C:/Users/VisMed/miniconda3/pkgs/tzdata-2025b-h04d1e81_0/share
 - 獨立對抗探針重跑（`adversarial_probes.py` + `adversarial_probes_2.py`）：14/14 金絲雀零外洩且全部鎖定 `4,740,112`（封包大小由 `855–954` bytes 降至 `565–869` bytes），`tenseat.subscription` 未匯入 `tenseat.neon`。
 - 歷史 `input_inventory` SHA-256：**33/33 一致**。
 - 單次全套回歸：`571 passed, 1 failed in 214.68s`（唯一失敗為無關模組 `tenseat/research/download.py:171` 於 Windows NTFS 之暫時性 `PermissionError: [WinError 5]`）；單獨重跑 `tests/test_download.py` 得 **24 passed in 7.17s**；未修改任何 timeout。待原獨立 Neon 覆核。
+
+### 過期鎖 TOCTOU 與 P3-A/B/C 強化修正（基線 `11f24c9`，2026-12-28）
+
+針對獨立 Neon 再驗報告所列之 P3-A（`R1c` 過期 `.lock` 併發復原 TOCTOU 可致 `FINAL 503` 被覆寫為 `429`）、P3-B（`R1d` `fstat` 失敗遺留孤兒 `.lock`）與 P3-C（`R3` 雙層 `..` 穿越連結檢查）完成最小修補（未動 `tenseat/neon_budget.py`、`tenseat/subscription.py`、`tenseat/neon-v1.json` 或外部腳本；Item 47 e581 維持結案 `UNKNOWN`、`4,730,112` 微美元鎖定、`used=4,740,112`）：
+
+- **P3-A（移除年齡搶鎖，改採 OS 核心排他鎖並全程持有 `fd`）**：刪除 `_LOCK_STALE_SEC` 與依 `mtime` 之 `unlink` 搶鎖邏輯。改以 Windows `msvcrt.locking(..., LK_NBLCK, 1)`／POSIX `fcntl.flock(..., LOCK_EX|LOCK_NB)` 搭配全程開啟的鎖 `fd`，鎖定後重驗 `lstat` 與 `fstat` `(st_dev, st_ino)` 一致（POSIX 先 `unlink` 再解鎖關檔；Windows 先解鎖關檔再核對 inode `unlink`，開啟期間核心阻擋他方刪除）。行程硬崩潰由 OS 核心自動釋放鎖與句柄；若鎖介面不可用、回傳異常、遇連結/硬連結或 inode 不符一律 fail-closed（寧可留鎖也不冒險覆寫 `FINAL`）。另於 `_write_diag` `finally` 隔離 `_release_diag_lock` 非預期例外。
+- **P3-B（`O_EXCL` 建鎖後 `fstat`/鎖失敗清除孤兒 `.lock`）**：`_cleanup_failed_create` 於確認 `lstat` 為同 inode 一般單連結檔後安全移除本次新建之鎖檔（絕不刪除既有的他方鎖檔）。
+- **P3-C（POSIX 雙層 `..` 連結前綴檢查）**：`_has_link_component` 移除遇首個 `..` 即 `break` 之行為，改逐段檢查所有累積詞法前綴，同時攔截單層與雙層 `..` 穿越 junction / symlink。
+
+**離線驗證（封鎖 socket、`PYTHONDONTWRITEBYTECODE=1`、外部快取/暫存）**：
+- 歷史 `input_inventory` SHA-256：**33/33 一致**。
+- 單次乾淨全套回歸：**578 passed in 83.36s**（0 failed, 0 errors；含新增硬崩潰復原、多執行緒與 4 程序併發過期鎖復原、鎖不可用/異常 fail-closed、`fstat` 失敗無孤兒鎖、硬連結過期鎖保護與雙層 `..` junction 測試，共 188 項 Neon 測試；未修改任何 timeout）。
+- 重跑 Neon 再驗對抗腳本副本（`R1`–`R6`）：`r1a_6proc_race` `final_wins=1` 零殘留；`r1c_stale_lock_toctou` `both_succeeded_overwrote_final=false` 零覆寫；`r1d_fstat_fail_orphan_lock` `orphaned_lock_left_behind=false`；`r1e` `read_ok=79, read_none=0`；`R2` `17/17` 拒收；`R3` `single_dot_rejected=true, double_dot_rejected=true` 且硬連結/ADS/裝置路徑全擋；`R4`–`R6` 全數通過。待原獨立 Neon 覆核。

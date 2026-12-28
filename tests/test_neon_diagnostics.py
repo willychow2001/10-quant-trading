@@ -3,8 +3,13 @@ import http.client
 import io
 import json
 import os
+import sqlite3
 import ssl
+import subprocess
 import sys
+import threading
+import time
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -151,7 +156,7 @@ def test_eof_before_status_is_uncertain(env, monkeypatch):
     assert diag["stage"] == "STATUS"
     assert diag["transport"] == "UNKNOWN_0_OR_1"
     assert diag["http_status"] is None
-    assert diag["error"] == "HTTP_STATUS_INVALID"
+    assert diag["error"] == "EOF_BEFORE_STATUS"
     assert b"".join(sent).count(b"POST /") == 1
     assert_held_unknown()
 
@@ -459,7 +464,7 @@ def test_write_once_final_and_cli_diag_and_happy_path(env, monkeypatch):
     assert n.main() is None
 
 
-def test_safe_diag_bounds_oversized_payload():
+def test_safe_diag_bounds_oversized_payload(monkeypatch):
     huge = {
         "schema": n.DIAG_SCHEMA,
         "phase": "FINAL",
@@ -469,14 +474,477 @@ def test_safe_diag_bounds_oversized_payload():
         "transport": "RESPONSE_RECEIVED",
         "http_status": 200,
         "usage_state": "UNKNOWN",
-        "attempt_utc": "x" * 600,
-        "recorded_utc": "y" * 600,
+        "attempt_utc": f"ATT_{CANARY}" + ("x" * 600),
+        "recorded_utc": f"REC_{CANARY}\r\n\x00\x1b[31m" + ("y" * 600),
         "finish_reason": CANARY,
-        "identity_hash": CANARY,
+        "identity_hash": n.digest("id"),
         "extra_evil": CANARY,
     }
     safe = n._safe_diag(huge)
     encoded = n.canonical(safe).encode("utf-8")
     assert len(encoded) <= n.MAX_DIAG_BYTES
     assert CANARY.encode("utf-8") not in encoded
-    assert safe.get("truncated") is True
+    assert "attempt_utc" not in safe
+    assert "recorded_utc" not in safe
+    assert safe["identity_hash"] == n.digest("id")
+    assert safe.get("truncated") is None
+
+    # Force truncated fallback and verify identity_hash is always retained.
+    monkeypatch.setattr(n, "MAX_DIAG_BYTES", 350)
+    rec = dict(
+        huge,
+        request_hash=n.digest("req"),
+        wire_hash=n.digest("wire"),
+        attempt_utc="2026-12-28T07:50:20.123456+00:00",
+        recorded_utc="2026-12-28T07:50:35.123456+00:00",
+    )
+    trunc = n._safe_diag(rec)
+    assert trunc.get("truncated") is True
+    assert trunc["identity_hash"] == n.digest("id")
+    assert trunc["recorded_utc"] == "2026-12-28T07:50:35.123456+00:00"
+    assert len(n.canonical(trunc).encode("utf-8")) <= 350
+
+
+def _diag_record(identity="id", phase="FINAL", **overrides):
+    rec = {
+        "schema": n.DIAG_SCHEMA,
+        "phase": phase,
+        "outcome": None if phase == "IN_PROGRESS" else "UNKNOWN",
+        "identity_hash": n.digest(identity),
+        "stage": "DEADLINE" if phase == "IN_PROGRESS" else "STATUS",
+        "error": "NONE" if phase == "IN_PROGRESS" else "HTTP_STATUS_ERROR",
+        "transport": "UNKNOWN_0_OR_1" if phase == "IN_PROGRESS" else "RESPONSE_RECEIVED",
+        "http_version": None if phase == "IN_PROGRESS" else "HTTP/1.1",
+        "http_status": None if phase == "IN_PROGRESS" else 503,
+        "usage_state": None if phase == "IN_PROGRESS" else "UNKNOWN",
+        "recorded_utc": "2026-12-28T07:50:20+00:00",
+    }
+    rec.update(overrides)
+    return rec
+
+
+def test_p1_1_concurrent_threads_final_and_in_progress(tmp_path):
+    p = tmp_path / "seat.db.neon-diag-0123456789abcdef.json"
+    start = threading.Event()
+    results = {}
+
+    def worker(name, rec):
+        start.wait(timeout=5)
+        results[name] = n._write_diag(p, rec)
+
+    threads = [
+        threading.Thread(target=worker, args=("f1", _diag_record(http_status=503))),
+        threading.Thread(target=worker, args=("f2", _diag_record(http_status=429))),
+        threading.Thread(target=worker, args=("f3", _diag_record(http_status=500))),
+        threading.Thread(target=worker, args=("ip", _diag_record(phase="IN_PROGRESS"))),
+    ]
+    for t in threads:
+        t.start()
+    start.set()
+    for t in threads:
+        t.join(10)
+
+    final_wins = sum(1 for k in ("f1", "f2", "f3") if results[k] is True)
+    assert final_wins == 1
+    disk = n.read_diag(p, expected_identity="id")
+    assert disk is not None
+    assert disk["phase"] == "FINAL"
+    assert disk["http_status"] in (503, 429, 500)
+    # Late IN_PROGRESS write must never regress committed FINAL.
+    assert n._write_diag(p, _diag_record(phase="IN_PROGRESS")) is False
+    assert n.read_diag(p, expected_identity="id") == disk
+    assert not list(tmp_path.glob(".*.tmp"))
+    assert not list(tmp_path.glob(".*.lock"))
+
+
+def test_p1_1_cross_process_final_write_once(tmp_path):
+    p = tmp_path / "seat.db.neon-diag-fedcba9876543210.json"
+    go_file = tmp_path / "go"
+    worker_code = (
+        "import json, sys, time; from pathlib import Path; from tenseat import neon as n; "
+        "p, go, idx = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3]); "
+        "rec = {'schema': n.DIAG_SCHEMA, 'phase': 'FINAL', 'outcome': 'UNKNOWN', "
+        "'identity_hash': n.digest('id'), 'stage': 'STATUS', 'error': 'HTTP_STATUS_ERROR', "
+        "'transport': 'RESPONSE_RECEIVED', 'http_version': 'HTTP/1.1', 'http_status': 500 + idx, "
+        "'usage_state': 'UNKNOWN'}; "
+        "deadline = time.monotonic() + 10; "
+        "\nwhile not go.exists() and time.monotonic() < deadline: time.sleep(0.002)\n"
+        "print(json.dumps(n._write_diag(p, rec)))"
+    )
+    procs = [
+        subprocess.Popen(
+            [sys.executable, "-B", "-c", worker_code, str(p), str(go_file), str(i)],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        )
+        for i in range(4)
+    ]
+    time.sleep(0.25)
+    go_file.write_text("go", encoding="utf-8")
+    outs = []
+    for proc in procs:
+        out, err = proc.communicate(timeout=15)
+        assert proc.returncode == 0, err
+        outs.append(json.loads(out.strip()))
+    assert outs.count(True) == 1
+    assert outs.count(False) == 3
+    disk = n.read_diag(p, expected_identity="id")
+    assert disk is not None
+    assert disk["phase"] == "FINAL"
+    assert disk["http_status"] in (500, 501, 502, 503)
+    assert not list(tmp_path.glob(".*.tmp"))
+    assert not list(tmp_path.glob(".*.lock"))
+
+
+def test_p1_1_transient_read_error_corrupt_and_wrong_id_never_clobbered(tmp_path, monkeypatch):
+    p_final = tmp_path / "final.json"
+    assert n._write_diag(p_final, _diag_record(http_status=429)) is True
+    original_final = p_final.read_bytes()
+
+    real_open = os.open
+
+    def flaky_open(path, flags, *args):
+        if Path(path) == p_final and not (flags & os.O_CREAT):
+            raise PermissionError("transient sharing violation")
+        return real_open(path, flags, *args)
+
+    monkeypatch.setattr(n, "os", SimpleNamespace(
+        environ={}, open=flaky_open, fdopen=os.fdopen, fsync=os.fsync,
+        replace=os.replace, O_WRONLY=os.O_WRONLY, O_CREAT=os.O_CREAT, O_EXCL=os.O_EXCL,
+    ))
+    assert n._write_diag(p_final, _diag_record(error="INTERNAL_ERROR", http_status=None)) is False
+    assert p_final.read_bytes() == original_final
+
+    # Pre-existing corrupt or user file must never be silently overwritten.
+    p_corrupt = tmp_path / "corrupt.json"
+    p_corrupt.write_bytes(b"CORRUPT_OR_USER_FILE_DATA")
+    assert n._write_diag(p_corrupt, _diag_record(http_status=503)) is False
+    assert p_corrupt.read_bytes() == b"CORRUPT_OR_USER_FILE_DATA"
+
+    # Existing IN_PROGRESS belonging to a different identity must not be clobbered.
+    p_other = tmp_path / "other_ip.json"
+    other_ip = _diag_record(identity="other-id", phase="IN_PROGRESS")
+    assert n._write_diag(p_other, other_ip) is True
+    other_bytes = p_other.read_bytes()
+    assert n._write_diag(p_other, _diag_record(identity="id", phase="FINAL")) is False
+    assert p_other.read_bytes() == other_bytes
+
+
+def test_p1_1_stale_lock_recovered_and_fresh_lock_blocks(tmp_path, monkeypatch):
+    p = tmp_path / "diag.json"
+    lock = p.with_name(f".{p.name}.lock")
+    lock.write_text("", encoding="utf-8")
+    old = time.time() - 60
+    os.utime(lock, (old, old))
+    assert n._write_diag(p, _diag_record(http_status=503)) is True
+    assert not lock.exists()
+    assert n.read_diag(p, expected_identity="id")["http_status"] == 503
+
+    # Fresh lock blocks concurrent writer without deleting the holder's lock.
+    p2 = tmp_path / "diag2.json"
+    lock2 = p2.with_name(f".{p2.name}.lock")
+    lock2.write_text("", encoding="utf-8")
+    monkeypatch.setattr(n, "_LOCK_TIMEOUT_SEC", 0.05)
+    assert n._write_diag(p2, _diag_record(http_status=503)) is False
+    assert lock2.exists()
+    assert not p2.exists()
+
+
+def test_p1_2_diag_failures_never_mask_authoritative_states(env, monkeypatch):
+    store, _ = env
+    # Case 1: SEALED_AWAITING_INVOICE not masked when finalize() clock fails
+    calls = [0]
+
+    def fail_on_7():
+        calls[0] += 1
+        if calls[0] == 7:
+            raise RuntimeError("diag clock fail")
+        return "2026-01-01T00:00:00+00:00"
+
+    monkeypatch.setattr(n, "now", fail_on_7)
+    mount_socket(monkeypatch, http_wire(json.dumps(ok_body()).encode()))
+    assert n.dispatch(store, "id", **AUTH) == "SEALED_AWAITING_INVOICE"
+    assert b.report()["attempts"][0]["usage_state"] == "METERED"
+    assert store.db.execute("SELECT state FROM gd_seats WHERE run='id' AND seat='gemini'").fetchone()[0] == "SEALED"
+    assert n.read_diag(n.diag_path(store, "id"), expected_identity="id")["outcome"] == "SEALED_AWAITING_INVOICE"
+
+
+def test_p1_2_breach_not_masked_by_finalize_error(env, monkeypatch):
+    store, _ = env
+    calls = [0]
+
+    def fail_on_7():
+        calls[0] += 1
+        if calls[0] == 7:
+            raise RuntimeError("diag clock fail")
+        return "2026-01-01T00:00:00+00:00"
+
+    monkeypatch.setattr(n, "now", fail_on_7)
+    mount_socket(monkeypatch, http_wire(json.dumps(ok_body(modelVersion="wrong-model")).encode()))
+    assert n.dispatch(store, "id", **AUTH) == "BREACH"
+    rep = b.report()
+    assert rep["attempts"][0]["usage_state"] == "BREACH"
+    assert rep["stopped"] is True
+    assert n.read_diag(n.diag_path(store, "id"), expected_identity="id")["outcome"] == "BREACH"
+
+
+def test_p1_2_breach_with_seat_seal_failure_diag_matches_ledger(env, monkeypatch):
+    store, _ = env
+
+    def fail_seal(*a, **kw):
+        raise sqlite3.OperationalError("seat disk full")
+
+    monkeypatch.setattr(store, "_seal", fail_seal)
+    mount_socket(monkeypatch, http_wire(json.dumps(ok_body(modelVersion="wrong-model")).encode()))
+    assert n.dispatch(store, "id", **AUTH) == "BLOCKED_OR_UNKNOWN"
+    rep = b.report()
+    assert rep["attempts"][0]["usage_state"] == "BREACH"
+    assert rep["stopped"] is True
+    diag = n.read_diag(n.diag_path(store, "id"), expected_identity="id")
+    assert diag["outcome"] == "BREACH"
+    assert diag["usage_state"] == "BREACH"
+    assert diag["error"] == "MODEL_OR_TIER_BREACH"
+
+
+def test_p1_2_diag_path_failure_does_not_leave_intent(env, monkeypatch):
+    store, _ = env
+
+    def boom_diag_path(*a, **kw):
+        raise RuntimeError("diag_path failed")
+
+    monkeypatch.setattr(n, "diag_path", boom_diag_path)
+    mount_socket(monkeypatch, http_wire(json.dumps(ok_body()).encode()))
+    assert n.dispatch(store, "id", **AUTH) == "SEALED_AWAITING_INVOICE"
+    assert store.db.execute("SELECT state FROM gd_seats WHERE run='id' AND seat='gemini'").fetchone()[0] == "SEALED"
+    assert b.report()["attempts"][0]["usage_state"] == "METERED"
+
+
+def test_p1_2_unknown_not_masked_when_finalize_and_safe_diag_fail(env, monkeypatch):
+    store, _ = env
+    orig_safe_diag = n._safe_diag
+
+    def fail_on_final(rec):
+        if rec.get("phase") == "FINAL":
+            raise RuntimeError("safe_diag boom")
+        return orig_safe_diag(rec)
+
+    monkeypatch.setattr(n, "_safe_diag", fail_on_final)
+    monkeypatch.setattr(n.time, "monotonic", lambda: (_ for _ in ()).throw(RuntimeError("mono fail")))
+    mount_socket(monkeypatch, http_wire(b"", status_line=b"HTTP/1.1 503 Unavailable\r\n"))
+    assert n.dispatch(store, "id", **AUTH) == "UNKNOWN"
+    assert_held_unknown()
+
+
+def test_p1_3_read_diag_and_cli_identity_schema_and_ctrl_rejection(env, monkeypatch):
+    _, tmp_path = env
+    db = tmp_path / "seat.db"
+    target = n._diag_file(os.path.abspath(str(db)), "id")
+
+    # Wrong identity hash (even with valid schema)
+    wrong = _diag_record(identity="OTHER_ID")
+    target.write_bytes(n.canonical(wrong).encode("utf-8"))
+    assert n.read_diag(target, expected_identity="id") is None
+    monkeypatch.setattr(sys, "argv", ["neon", "diag", "--db", str(db), "--identity", "id"])
+    assert n.main() is None
+
+    # Crafted unknown key + C1 CSI + bidi override
+    crafted = _diag_record(identity="id")
+    crafted["evil_field"] = f"LEAK_{CANARY}_\u009b2J_\u202eSPOOF"
+    target.write_bytes(n.canonical(crafted).encode("utf-8"))
+    assert n.read_diag(target) is None
+    assert n.read_diag(target, expected_identity="id") is None
+    assert n.main() is None
+
+    # Bool masquerading as int for http_status
+    bad_bool = _diag_record(identity="id")
+    bad_bool["http_status"] = True
+    target.write_bytes(n.canonical(bad_bool).encode("utf-8"))
+    assert n.read_diag(target) is None
+
+
+def test_p1_3_hardlink_rejected_for_read_and_write(tmp_path):
+    other_final = tmp_path / "other_final.json"
+    other_final.write_bytes(n.canonical(_diag_record(identity="OTHER")).encode("utf-8"))
+    hl = tmp_path / "seat.db.neon-diag-hl.json"
+    os.link(other_final, hl)
+    assert n.read_diag(hl) is None
+    assert n._write_diag(hl, _diag_record(identity="id")) is False
+    assert n.read_diag(other_final) is None  # hardlink raises st_nlink to 2 on both names
+    hl.unlink()
+    assert n.read_diag(other_final, expected_identity="OTHER")["http_status"] == 503
+
+    # Hardlinked IN_PROGRESS must also be rejected without modifying victim
+    victim_ip = tmp_path / "victim_ip.json"
+    victim_ip.write_bytes(n.canonical(_diag_record(identity="OTHER", phase="IN_PROGRESS")).encode("utf-8"))
+    orig_bytes = victim_ip.read_bytes()
+    hl_ip = tmp_path / "seat.db.neon-diag-hl2.json"
+    os.link(victim_ip, hl_ip)
+    assert n._write_diag(hl_ip, _diag_record(identity="id", phase="FINAL")) is False
+    assert victim_ip.read_bytes() == orig_bytes
+
+
+def test_p1_3_junction_and_db_hardlink_rejected(tmp_path, monkeypatch):
+    real_dir = tmp_path / "real_dir"
+    real_dir.mkdir()
+    junc_dir = tmp_path / "junc_dir"
+    cp = subprocess.run(
+        ["cmd", "/c", "mklink", "/J", str(junc_dir), str(real_dir)],
+        capture_output=True, text=True, check=False,
+    )
+    if cp.returncode == 0:
+        try:
+            junc_db = junc_dir / "seat.db"
+            junc_db.write_bytes(b"")
+            junc_sidecar = n._diag_file(os.path.abspath(str(junc_db)), "id")
+            real_sidecar = n._diag_file(os.path.abspath(str(real_dir / "seat.db")), "id")
+            assert n._has_link_component(junc_sidecar) is True
+            assert n._write_diag(junc_sidecar, _diag_record(identity="id")) is False
+            assert not real_sidecar.exists()
+            # Pre-populate sidecar in real_dir; CLI diag via junction must still refuse.
+            assert n._write_diag(real_sidecar, _diag_record(identity="id")) is True
+            assert n.read_diag(junc_sidecar, expected_identity="id") is None
+            monkeypatch.setattr(sys, "argv", ["neon", "diag", "--db", str(junc_db), "--identity", "id"])
+            assert n.main() is None
+            # Verify lexical diag_path matches store PRAGMA database_list without resolving junction.
+            store = n.NeonAdapter(junc_db)
+            try:
+                assert n.diag_path(store, "id") == junc_sidecar
+            finally:
+                store.close()
+        finally:
+            subprocess.run(["cmd", "/c", "rmdir", str(junc_dir)], capture_output=True, check=False)
+
+    # Hardlinked db file rejected by CLI diag
+    db1 = real_dir / "db1.sqlite"
+    db1.write_bytes(b"x")
+    db2 = real_dir / "db2.sqlite"
+    os.link(db1, db2)
+    sc2 = n._diag_file(os.path.abspath(str(db2)), "id")
+    assert n._write_diag(sc2, _diag_record(identity="id")) is True
+    monkeypatch.setattr(sys, "argv", ["neon", "diag", "--db", str(db2), "--identity", "id"])
+    assert n.main() is None
+
+
+def test_p2_2_full_optional_usage_does_not_truncate(env, monkeypatch):
+    store, _ = env
+    body = ok_body()
+    body["usageMetadata"] = {
+        "promptTokenCount": 100000,
+        "thoughtsTokenCount": 120,
+        "candidatesTokenCount": 200,
+        "totalTokenCount": 100320,
+        "cachedContentTokenCount": 50000,
+        "toolUsePromptTokenCount": 0,
+    }
+    calls = [0]
+
+    def fake_monotonic():
+        calls[0] += 1
+        return 100.0 if calls[0] <= 2 else 115.31
+
+    monkeypatch.setattr(n.time, "monotonic", fake_monotonic)
+    mount_socket(monkeypatch, http_wire(json.dumps(body).encode()))
+    assert n.dispatch(store, "id", **AUTH) == "SEALED_AWAITING_INVOICE"
+    p = n.diag_path(store, "id")
+    raw = p.read_bytes()
+    assert len(raw) < n.MAX_DIAG_BYTES
+    diag = n.read_diag(p, expected_identity="id")
+    assert diag.get("truncated") is None
+    assert diag["identity_hash"] == n.digest("id")
+    assert diag["request_hash"]
+    assert diag["wire_hash"]
+    assert diag["usage"] == body["usageMetadata"]
+    assert diag["finish_reason"] == "STOP"
+    assert diag["model_match"] is True
+    assert diag["part_count"] == 1
+    assert diag["elapsed_ms"] == 15310
+
+
+@pytest.mark.parametrize("mod,expected_error,check_key,check_val,expect_overflow", [
+    ({"thoughtsTokenCount": 300, "candidatesTokenCount": 300, "totalTokenCount": 1100}, "USAGE_LIMIT_BREACH", "thoughtsTokenCount", 300, False),
+    ({"promptTokenCount": 20_000_000, "totalTokenCount": 20_000_075}, "USAGE_LIMIT_BREACH", "promptTokenCount", 20_000_000, False),
+    ({"promptTokenCount": 10**20, "totalTokenCount": 10**20 + 75}, "USAGE_LIMIT_BREACH", "candidatesTokenCount", 50, True),
+    ({"totalTokenCount": 576}, "USAGE_BREACH", "totalTokenCount", 576, False),
+    ({"toolUsePromptTokenCount": 1}, "USAGE_BREACH", "toolUsePromptTokenCount", 1, False),
+    ({"candidatesTokenCount": 0, "totalTokenCount": 525}, "USAGE_BREACH", "candidatesTokenCount", 0, False),
+])
+def test_p2_3_breach_classifications_and_large_usage(env, monkeypatch, mod, expected_error, check_key, check_val, expect_overflow):
+    store, _ = env
+    body = ok_body()
+    body["usageMetadata"].update(mod)
+    mount_socket(monkeypatch, http_wire(json.dumps(body).encode()))
+    assert n.dispatch(store, "id", **AUTH) == "BREACH"
+    diag = assert_clean_diag(n.diag_path(store, "id"))
+    assert diag["outcome"] == "BREACH"
+    assert diag["usage_state"] == "BREACH"
+    assert diag["error"] == expected_error
+    assert diag["model_match"] is True
+    assert diag["service_tier_ok"] is True
+    assert diag["usage"][check_key] == check_val
+    assert bool(diag.get("usage_overflow")) is expect_overflow
+    assert b.report()["stopped"] is True
+
+
+@pytest.mark.parametrize("bad_um,expected_error,expect_missing", [
+    (None, "USAGE_MISSING", "usageMetadata"),
+    ([], "USAGE_INVALID", None),
+])
+def test_p2_3_non_dict_usage_metadata(env, monkeypatch, bad_um, expected_error, expect_missing):
+    store, _ = env
+    body = ok_body(usageMetadata=bad_um)
+    mount_socket(monkeypatch, http_wire(json.dumps(body).encode()))
+    assert n.dispatch(store, "id", **AUTH) == "UNKNOWN"
+    diag = assert_clean_diag(n.diag_path(store, "id"))
+    assert diag["stage"] == "METER"
+    assert diag["error"] == expected_error
+    assert diag.get("missing_field") == expect_missing
+    assert_held_unknown()
+
+
+@pytest.mark.parametrize("bad_fr", [123, None, {"evil": CANARY}])
+def test_p2_3_non_string_finish_reason(env, monkeypatch, bad_fr):
+    store, _ = env
+    body = ok_body()
+    body["candidates"][0]["finishReason"] = bad_fr
+    mount_socket(monkeypatch, http_wire(json.dumps(body).encode()))
+    assert n.dispatch(store, "id", **AUTH) == "UNKNOWN"
+    diag = assert_clean_diag(n.diag_path(store, "id"))
+    assert diag["stage"] == "OUTPUT"
+    assert diag["finish_reason"] == "UNRECOGNIZED"
+    assert diag["error"] == "FINISH_REASON"
+    assert_held_unknown()
+
+
+def test_p3_1_429_without_trailing_space_strictly_invalid(env, monkeypatch):
+    store, _ = env
+    mount_socket(monkeypatch, http_wire(b"{}", status_line=b"HTTP/1.1 429\r\n"))
+    assert n.dispatch(store, "id", **AUTH) == "UNKNOWN"
+    diag = assert_clean_diag(n.diag_path(store, "id"))
+    assert diag["stage"] == "STATUS"
+    assert diag["transport"] == "RESPONSE_RECEIVED"
+    assert diag["http_status"] is None
+    assert diag["error"] == "HTTP_STATUS_INVALID"
+    assert_held_unknown()
+
+
+def test_p1_3_symlink_component_rejected(tmp_path, monkeypatch):
+    import stat as _stat
+
+    p = tmp_path / "sym.json"
+    assert n._write_diag(p, _diag_record(identity="id")) is True
+    real_lstat = os.lstat
+
+    class FakeLinkStat:
+        st_mode = _stat.S_IFLNK | 0o777
+        st_nlink = 1
+        st_reparse_tag = 0
+        st_dev = 0
+        st_ino = 0
+
+    def fake_lstat(path):
+        if Path(path) == p:
+            return FakeLinkStat()
+        return real_lstat(path)
+
+    monkeypatch.setattr(n._OS, "lstat", fake_lstat)
+    assert n.read_diag(p, expected_identity="id") is None
+    assert n._write_diag(p, _diag_record(identity="id", http_status=429)) is False

@@ -6,6 +6,7 @@ import json
 import os
 import re
 import ssl
+import stat
 import time
 import uuid
 from datetime import datetime, timezone
@@ -17,6 +18,17 @@ from .subscription import Adapter, fixture, manifest
 
 DIAG_SCHEMA = "neon-diag-v1"
 MAX_DIAG_BYTES = 1024
+_USAGE_INT_MAX = 1_000_000_000_000
+_LOCK_TIMEOUT_SEC = 2.0
+_LOCK_STALE_SEC = 30.0
+_OS = os
+_LINK_REPARSE_TAGS = frozenset({
+    getattr(stat, "IO_REPARSE_TAG_SYMLINK", 0xA000000C),
+    getattr(stat, "IO_REPARSE_TAG_MOUNT_POINT", 0xA0000003),
+})
+_UTC_ISO_RE = re.compile(
+    r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,9})?(?:Z|[+-][0-9]{2}:[0-9]{2})"
+)
 USAGE_REQUIRED_KEYS = (
     "promptTokenCount",
     "thoughtsTokenCount",
@@ -44,9 +56,10 @@ _OUTCOME_ENUM = frozenset({None, "BLOCKED", "UNKNOWN", "BREACH", "SEALED_AWAITIN
 _USAGE_STATE_ENUM = frozenset({None, "UNKNOWN", "BREACH", "METERED"})
 _ERROR_ENUM = frozenset({
     "NONE", "EXPIRED", "RESERVE_BLOCKED", "TIMEOUT", "CONNECTION_ERROR",
-    "TLS_ERROR", "HTTP_STATUS_INVALID", "HTTP_STATUS_ERROR", "HTTP_FRAMING",
-    "JSON_PARSE", "USAGE_MISSING", "USAGE_UNSUPPORTED", "USAGE_DETAILS",
-    "USAGE_INVALID", "MODEL_OR_TIER_BREACH", "CANDIDATES_INVALID",
+    "TLS_ERROR", "EOF_BEFORE_STATUS", "HTTP_STATUS_INVALID", "HTTP_STATUS_ERROR",
+    "HTTP_FRAMING", "JSON_PARSE", "USAGE_MISSING", "USAGE_UNSUPPORTED",
+    "USAGE_DETAILS", "USAGE_INVALID", "MODEL_OR_TIER_BREACH",
+    "USAGE_LIMIT_BREACH", "USAGE_BREACH", "CANDIDATES_INVALID",
     "FINISH_REASON", "PARTS_INVALID", "PART_INVALID", "OUTPUT_PARSE",
     "OUTPUT_INVALID", "INTERNAL_ERROR",
 })
@@ -55,6 +68,22 @@ _FRAMING_ENUM = frozenset({
     "CONTENT_ENCODING", "HEADER_DEFECT",
 })
 _MISSING_FIELD_ENUM = frozenset({None, "usageMetadata", *USAGE_REQUIRED_KEYS})
+_OPTIONAL_OMIT_NONE_KEYS = (
+    "request_hash", "wire_hash", "attempt_utc", "recorded_utc",
+    "framing_code", "response_bytes", "model_match", "service_tier_ok",
+    "usage", "usage_overflow", "missing_field", "extra_usage_field_count",
+    "candidate_count", "finish_reason", "part_count", "has_thought_part",
+    "unknown_part_field_count",
+)
+_ALLOWED_DIAG_KEYS = frozenset({
+    "schema", "phase", "outcome", "identity_hash", "request_hash", "wire_hash",
+    "attempt_utc", "recorded_utc", "elapsed_ms", "stage", "error", "transport",
+    "http_version", "http_status", "content_encoding_present", "framing_code",
+    "response_bytes", "model_match", "service_tier_ok", "usage", "usage_overflow",
+    "missing_field", "extra_usage_field_count", "candidate_count",
+    "finish_reason", "part_count", "has_thought_part",
+    "unknown_part_field_count", "usage_state", "truncated",
+})
 
 
 def _diag_file(db_path, identity):
@@ -91,6 +120,7 @@ def _new_diag(identity, request_hash, wire_hash, attempt_utc):
         "model_match": None,
         "service_tier_ok": None,
         "usage": None,
+        "usage_overflow": None,
         "missing_field": None,
         "extra_usage_field_count": None,
         "candidate_count": None,
@@ -115,16 +145,98 @@ def _hex64(value):
     return value if type(value) is str and re.fullmatch(r"[0-9a-f]{64}", value) else None
 
 
+def _opt_utc(value):
+    if type(value) is str and len(value) <= 40 and _UTC_ISO_RE.fullmatch(value):
+        return value
+    return None
+
+
+def _clean_usage(raw):
+    if not isinstance(raw, dict):
+        return None, False
+    cleaned = {}
+    overflow = False
+    for k in USAGE_INT_KEYS:
+        if k in raw and type(raw[k]) is int:
+            v = raw[k]
+            if 0 <= v <= _USAGE_INT_MAX:
+                cleaned[k] = v
+            elif v > _USAGE_INT_MAX:
+                overflow = True
+    return (cleaned or None), overflow
+
+
+def _is_link_stat(st):
+    return (
+        stat.S_ISLNK(st.st_mode)
+        or getattr(st, "st_reparse_tag", 0) in _LINK_REPARSE_TAGS
+    )
+
+
+def _check_one_path_link(p, *, allow_missing=False):
+    lstat_fn = getattr(os, "lstat", _OS.lstat)
+    try:
+        st = lstat_fn(str(p))
+    except FileNotFoundError:
+        return False if allow_missing else True
+    except OSError:
+        return True
+    if _is_link_stat(st):
+        return True
+    is_junc = getattr(p, "is_junction", None)
+    if callable(is_junc):
+        try:
+            if is_junc():
+                return True
+        except OSError:
+            return True
+    return False
+
+
+def _has_link_component(path):
+    """Reject symlinks, NTFS junctions, and link reparse points on leaf or any ancestor."""
+    try:
+        raw_str = _OS.fspath(path)
+        if not raw_str or "\x00" in raw_str:
+            return True
+    except TypeError:
+        return True
+    raw = Path(raw_str)
+    # Check raw lexical prefixes before any '..' segment as well as abspath prefixes.
+    if ".." in raw.parts:
+        prefix = None
+        for part in raw.parts:
+            if part == "..":
+                break
+            prefix = Path(part) if prefix is None else prefix / part
+            if _check_one_path_link(prefix, allow_missing=False):
+                return True
+    abs_path = Path(_OS.path.abspath(raw_str))
+    if _check_one_path_link(abs_path, allow_missing=True):
+        return True
+    for parent in abs_path.parents:
+        if _check_one_path_link(parent, allow_missing=False):
+            return True
+    return False
+
+
+def _is_regular_single_link(path):
+    lstat_fn = getattr(os, "lstat", _OS.lstat)
+    try:
+        st = lstat_fn(_OS.fspath(path))
+    except OSError:
+        return False
+    return (
+        stat.S_ISREG(st.st_mode)
+        and st.st_nlink == 1
+        and not _is_link_stat(st)
+    )
+
+
 def _safe_diag(record):
     # Rebuild strictly from allowlisted fields. Never copy raw provider or error strings.
-    usage = None
-    if isinstance(record.get("usage"), dict):
-        cleaned = {
-            k: record["usage"][k]
-            for k in USAGE_INT_KEYS
-            if k in record["usage"] and type(record["usage"][k]) is int and 0 <= record["usage"][k] <= 10_000_000
-        }
-        usage = cleaned or None
+    usage, overflow = _clean_usage(record.get("usage"))
+    usage_overflow = True if (record.get("usage_overflow") is True or overflow) else None
     fr = record.get("finish_reason")
     if fr is not None and fr not in SAFE_FINISH_REASONS and fr != "UNRECOGNIZED":
         fr = "UNRECOGNIZED"
@@ -141,8 +253,8 @@ def _safe_diag(record):
         "identity_hash": _hex64(record.get("identity_hash")),
         "request_hash": _hex64(record.get("request_hash")),
         "wire_hash": _hex64(record.get("wire_hash")),
-        "attempt_utc": record.get("attempt_utc") if type(record.get("attempt_utc")) is str else None,
-        "recorded_utc": record.get("recorded_utc") if type(record.get("recorded_utc")) is str else None,
+        "attempt_utc": _opt_utc(record.get("attempt_utc")),
+        "recorded_utc": _opt_utc(record.get("recorded_utc")),
         "elapsed_ms": _opt_int(record.get("elapsed_ms"), 86_400_000) or 0,
         "stage": record.get("stage") if record.get("stage") in _STAGE_ENUM else "POST",
         "error": record.get("error") if record.get("error") in _ERROR_ENUM else "INTERNAL_ERROR",
@@ -155,6 +267,7 @@ def _safe_diag(record):
         "model_match": _opt_bool(record.get("model_match")),
         "service_tier_ok": _opt_bool(record.get("service_tier_ok")),
         "usage": usage,
+        "usage_overflow": usage_overflow,
         "missing_field": record.get("missing_field") if record.get("missing_field") in _MISSING_FIELD_ENUM else None,
         "extra_usage_field_count": _opt_int(record.get("extra_usage_field_count"), 999),
         "candidate_count": _opt_int(record.get("candidate_count"), 999),
@@ -164,55 +277,280 @@ def _safe_diag(record):
         "unknown_part_field_count": _opt_int(record.get("unknown_part_field_count"), 999),
         "usage_state": record.get("usage_state") if record.get("usage_state") in _USAGE_STATE_ENUM else None,
     }
+    # Omit optional None fields and default false content_encoding_present to keep
+    # full legal responses (with optional usage fields) safely under 1,024 bytes.
+    for key in _OPTIONAL_OMIT_NONE_KEYS:
+        if safe.get(key) is None:
+            safe.pop(key, None)
+    if not safe["content_encoding_present"]:
+        safe.pop("content_encoding_present", None)
     if len(canonical(safe).encode("utf-8")) <= MAX_DIAG_BYTES:
         return safe
-    return {
+    trunc = {
         "schema": DIAG_SCHEMA,
         "phase": safe["phase"],
         "outcome": safe["outcome"],
+        "identity_hash": safe["identity_hash"],
         "stage": safe["stage"],
         "error": safe["error"],
         "transport": safe["transport"],
         "http_status": safe["http_status"],
         "usage_state": safe["usage_state"],
-        "recorded_utc": safe["recorded_utc"],
         "truncated": True,
     }
+    if safe.get("recorded_utc") is not None:
+        trunc["recorded_utc"] = safe["recorded_utc"]
+    return trunc
 
 
-def read_diag(path):
+def _validate_diag_obj(obj):
+    """Strictly validate a parsed diagnostic dict from disk; reject unknown/unsafe fields."""
+    if not isinstance(obj, dict) or obj.get("schema") != DIAG_SCHEMA:
+        return None
+    if not set(obj).issubset(_ALLOWED_DIAG_KEYS):
+        return None
+    for req in ("phase", "stage", "error", "transport", "identity_hash"):
+        if req not in obj:
+            return None
+    if obj["phase"] not in ("IN_PROGRESS", "FINAL"):
+        return None
+    if obj["stage"] not in _STAGE_ENUM:
+        return None
+    if obj["error"] not in _ERROR_ENUM:
+        return None
+    if obj["transport"] not in _TRANSPORT_ENUM:
+        return None
+    if _hex64(obj["identity_hash"]) is None:
+        return None
+    if "outcome" in obj and obj["outcome"] not in _OUTCOME_ENUM:
+        return None
+    if "usage_state" in obj and obj["usage_state"] not in _USAGE_STATE_ENUM:
+        return None
+    if "http_version" in obj and obj["http_version"] not in (None, "HTTP/1.0", "HTTP/1.1"):
+        return None
+    if "http_status" in obj:
+        hs = obj["http_status"]
+        if hs is not None and (type(hs) is not int or not 100 <= hs <= 599):
+            return None
+    if "request_hash" in obj and obj["request_hash"] is not None and _hex64(obj["request_hash"]) is None:
+        return None
+    if "wire_hash" in obj and obj["wire_hash"] is not None and _hex64(obj["wire_hash"]) is None:
+        return None
+    if "attempt_utc" in obj and obj["attempt_utc"] is not None and _opt_utc(obj["attempt_utc"]) is None:
+        return None
+    if "recorded_utc" in obj and obj["recorded_utc"] is not None and _opt_utc(obj["recorded_utc"]) is None:
+        return None
+    if "elapsed_ms" in obj and (type(obj["elapsed_ms"]) is not int or not 0 <= obj["elapsed_ms"] <= 86_400_000):
+        return None
+    if "content_encoding_present" in obj and type(obj["content_encoding_present"]) is not bool:
+        return None
+    if "framing_code" in obj and obj["framing_code"] not in _FRAMING_ENUM:
+        return None
+    if "response_bytes" in obj and obj["response_bytes"] is not None:
+        if type(obj["response_bytes"]) is not int or not 0 <= obj["response_bytes"] <= 65536:
+            return None
+    for bkey in ("model_match", "service_tier_ok", "has_thought_part", "usage_overflow"):
+        if bkey in obj and obj[bkey] is not None and type(obj[bkey]) is not bool:
+            return None
+    if "usage" in obj and obj["usage"] is not None:
+        u = obj["usage"]
+        if not isinstance(u, dict) or not u or not set(u).issubset(USAGE_INT_KEYS):
+            return None
+        for v in u.values():
+            if type(v) is not int or not 0 <= v <= _USAGE_INT_MAX:
+                return None
+    if "missing_field" in obj and obj["missing_field"] not in _MISSING_FIELD_ENUM:
+        return None
+    for ikey in ("extra_usage_field_count", "candidate_count", "part_count", "unknown_part_field_count"):
+        if ikey in obj and obj[ikey] is not None:
+            if type(obj[ikey]) is not int or not 0 <= obj[ikey] <= 999:
+                return None
+    if "finish_reason" in obj and obj["finish_reason"] is not None:
+        if obj["finish_reason"] not in SAFE_FINISH_REASONS and obj["finish_reason"] != "UNRECOGNIZED":
+            return None
+    if "truncated" in obj and obj["truncated"] is not True:
+        return None
+    rendered = canonical(obj)
+    if len(rendered.encode("utf-8")) > MAX_DIAG_BYTES:
+        return None
+    if any(not (0x20 <= ord(ch) <= 0x7E) for ch in rendered):
+        return None
+    return obj
+
+
+def _read_diag_raw(path):
+    """Return (status, obj) where status is 'MISSING', 'OK', or 'UNSAFE_OR_ERROR'."""
     if path is None:
-        return None
+        return "UNSAFE_OR_ERROR", None
     try:
-        p = Path(path)
-        if p.is_symlink() or not p.is_file():
-            return None
-        with p.open("rb") as stream:
-            data = stream.read(MAX_DIAG_BYTES + 1)
-        if len(data) > MAX_DIAG_BYTES:
-            return None
+        raw_str = _OS.fspath(path)
+        if not raw_str or "\x00" in raw_str:
+            return "UNSAFE_OR_ERROR", None
+    except TypeError:
+        return "UNSAFE_OR_ERROR", None
+    p = Path(raw_str)
+    if _has_link_component(p):
+        return "UNSAFE_OR_ERROR", None
+    lstat_fn = getattr(os, "lstat", _OS.lstat)
+    fstat_fn = getattr(os, "fstat", _OS.fstat)
+    close_fn = getattr(os, "close", _OS.close)
+    try:
+        lst = lstat_fn(raw_str)
+    except FileNotFoundError:
+        return "MISSING", None
+    except OSError:
+        return "UNSAFE_OR_ERROR", None
+    if not stat.S_ISREG(lst.st_mode) or lst.st_nlink != 1 or _is_link_stat(lst):
+        return "UNSAFE_OR_ERROR", None
+    flags = (
+        getattr(os, "O_RDONLY", _OS.O_RDONLY)
+        | getattr(os, "O_BINARY", getattr(_OS, "O_BINARY", 0))
+        | getattr(os, "O_NOFOLLOW", getattr(_OS, "O_NOFOLLOW", 0))
+    )
+    fd = None
+    try:
+        fd = os.open(raw_str, flags)
+        fst = fstat_fn(fd)
+        if (not stat.S_ISREG(fst.st_mode) or fst.st_nlink != 1
+                or (lst.st_dev, lst.st_ino) != (fst.st_dev, fst.st_ino)):
+            return "UNSAFE_OR_ERROR", None
+        chunks = []
+        total = 0
+        while total <= MAX_DIAG_BYTES:
+            chunk = _OS.read(fd, (MAX_DIAG_BYTES + 1) - total)
+            if not chunk:
+                break
+            chunks.append(chunk)
+            total += len(chunk)
+        if total > MAX_DIAG_BYTES:
+            return "UNSAFE_OR_ERROR", None
+        data = b"".join(chunks)
+    except OSError:
+        return "UNSAFE_OR_ERROR", None
+    finally:
+        if fd is not None:
+            try:
+                close_fn(fd)
+            except OSError:
+                pass
+    try:
         obj = json.loads(data.decode("utf-8"), object_pairs_hook=budget.unique)
-        if not isinstance(obj, dict) or obj.get("schema") != DIAG_SCHEMA:
-            return None
-        return obj
     except Exception:
+        return "UNSAFE_OR_ERROR", None
+    validated = _validate_diag_obj(obj)
+    if validated is None:
+        return "UNSAFE_OR_ERROR", None
+    return "OK", validated
+
+
+def read_diag(path, expected_identity=None):
+    status, obj = _read_diag_raw(path)
+    if status != "OK" or obj is None:
         return None
+    if expected_identity is not None:
+        if type(expected_identity) is not str or obj.get("identity_hash") != digest(expected_identity):
+            return None
+    return obj
+
+
+def _acquire_diag_lock(lock_path):
+    """Acquire an exclusive sibling lock file via O_CREAT|O_EXCL with bounded wait."""
+    lock_str = str(lock_path)
+    lstat_fn = getattr(os, "lstat", _OS.lstat)
+    fstat_fn = getattr(os, "fstat", _OS.fstat)
+    unlink_fn = getattr(os, "unlink", _OS.unlink)
+    close_fn = getattr(os, "close", _OS.close)
+    deadline = time.monotonic() + _LOCK_TIMEOUT_SEC
+    while True:
+        if _has_link_component(lock_path):
+            return None
+        try:
+            fd = os.open(lock_str, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        except FileExistsError:
+            try:
+                lst = lstat_fn(lock_str)
+                age = time.time() - lst.st_mtime
+                if (stat.S_ISREG(lst.st_mode) and lst.st_nlink == 1
+                        and not _is_link_stat(lst) and age > _LOCK_STALE_SEC):
+                    lst2 = lstat_fn(lock_str)
+                    if (lst2.st_dev, lst2.st_ino) == (lst.st_dev, lst.st_ino):
+                        try:
+                            unlink_fn(lock_str)
+                        except OSError:
+                            pass
+                        continue
+            except OSError:
+                pass
+            if time.monotonic() >= deadline:
+                return None
+            time.sleep(0.005)
+        except OSError:
+            return None
+        else:
+            try:
+                fst = fstat_fn(fd)
+                lock_id = (fst.st_dev, fst.st_ino)
+            except OSError:
+                lock_id = None
+            finally:
+                try:
+                    close_fn(fd)
+                except OSError:
+                    pass
+            return lock_id
+
+
+def _release_diag_lock(lock_path, lock_id):
+    lock_str = str(lock_path)
+    lstat_fn = getattr(os, "lstat", _OS.lstat)
+    unlink_fn = getattr(os, "unlink", _OS.unlink)
+    try:
+        if lock_id is not None:
+            lst = lstat_fn(lock_str)
+            if (not stat.S_ISREG(lst.st_mode) or lst.st_nlink != 1
+                    or _is_link_stat(lst) or (lst.st_dev, lst.st_ino) != lock_id):
+                return
+        unlink_fn(lock_str)
+    except OSError:
+        pass
 
 
 def _write_diag(target, record):
     if target is None:
         return False
     tmp = None
+    lock_path = None
+    lock_id = None
     try:
-        p = Path(target)
-        if p.is_symlink() or p.is_dir() or not p.parent.is_dir():
+        raw_str = _OS.fspath(target)
+        if not raw_str or "\x00" in raw_str:
             return False
-        existing = read_diag(p)
-        if existing is not None and existing.get("phase") == "FINAL":
+        p = Path(raw_str)
+        if _has_link_component(p) or p.is_dir() or not p.parent.is_dir():
             return False
-        payload = canonical(_safe_diag(record)).encode("utf-8")
+        safe = _safe_diag(record)
+        if safe.get("identity_hash") is None:
+            return False
+        payload = canonical(safe).encode("utf-8")
         if len(payload) > MAX_DIAG_BYTES:
             return False
+        lock_path = p.with_name(f".{p.name}.lock")
+        lock_id = _acquire_diag_lock(lock_path)
+        if lock_id is None and _has_link_component(lock_path):
+            return False
+        if lock_id is None:
+            return False
+        # Re-check under the exclusive lock before any replacement.
+        if _has_link_component(p) or p.is_dir():
+            return False
+        status, existing = _read_diag_raw(p)
+        if status == "UNSAFE_OR_ERROR":
+            return False
+        if status == "OK":
+            if (existing is None
+                    or existing.get("phase") != "IN_PROGRESS"
+                    or existing.get("identity_hash") != safe["identity_hash"]):
+                return False
         tmp = p.with_name(f".{p.name}.{uuid.uuid4().hex}.tmp")
         fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(fd, "wb") as stream:
@@ -229,6 +567,9 @@ def _write_diag(target, record):
             except Exception:
                 pass
         return False
+    finally:
+        if lock_path is not None and lock_id is not None:
+            _release_diag_lock(lock_path, lock_id)
 
 
 def _classify_error(stage, exc, diag):
@@ -262,6 +603,7 @@ def _classify_error(stage, exc, diag):
             return "USAGE_MISSING"
         code = exc.args[0] if isinstance(exc, ValueError) and exc.args and type(exc.args[0]) is str else None
         return {
+            "USAGE_MISSING": "USAGE_MISSING",
             "UNSUPPORTED_USAGE": "USAGE_UNSUPPORTED",
             "DETAILS": "USAGE_DETAILS",
             "USAGE": "USAGE_INVALID",
@@ -403,8 +745,11 @@ class _NeonResponse(http.client.HTTPResponse):
         # No Expect/Continue, upgrades, redirects or other response sequences.
         diag = _ACTIVE_DIAG.get()
         line = self.fp.readline(8193)
-        if diag is not None and line:
-            diag["transport"] = "RESPONSE_RECEIVED"
+        if diag is not None:
+            if line:
+                diag["transport"] = "RESPONSE_RECEIVED"
+            else:
+                diag["error"] = "EOF_BEFORE_STATUS"
         match = re.fullmatch(rb"HTTP/1\.1 200 ([\t\x20-\x7e\x80-\xff]*)\r\n", line)
         if len(line) > 8192 or not match:
             if diag is not None:
@@ -416,7 +761,7 @@ class _NeonResponse(http.client.HTTPResponse):
                     diag["http_version"] = safe_line[1].decode("ascii")
                     diag["http_status"] = int(safe_line[2])
                     diag["error"] = "HTTP_STATUS_INVALID" if safe_line[1] == b"HTTP/1.0" else "HTTP_STATUS_ERROR"
-                else:
+                elif line:
                     diag["error"] = "HTTP_STATUS_INVALID"
             raise ValueError("HTTP_STATUS")
         if diag is not None:
@@ -495,16 +840,14 @@ def meter(response):
     if diag is not None and isinstance(response, dict):
         diag["model_match"] = response.get("modelVersion") == budget.MODEL
         um = response.get("usageMetadata")
-        if not isinstance(um, dict):
+        if um is None:
             diag["missing_field"] = "usageMetadata"
-        else:
+        elif isinstance(um, dict):
             diag["service_tier_ok"] = um.get("serviceTier", "standard") in ("standard", "STANDARD")
-            safe_usage = {
-                k: um[k]
-                for k in USAGE_INT_KEYS
-                if k in um and type(um[k]) is int and 0 <= um[k] <= 10_000_000
-            }
-            diag["usage"] = safe_usage or None
+            safe_usage, overflow = _clean_usage(um)
+            diag["usage"] = safe_usage
+            if overflow:
+                diag["usage_overflow"] = True
             known_usage = set(USAGE_INT_KEYS) | {
                 "serviceTier", "promptTokensDetails", "cacheTokensDetails",
                 "candidatesTokensDetails", "toolUsePromptTokensDetails",
@@ -515,21 +858,32 @@ def meter(response):
                     diag["missing_field"] = req
                     break
     u = response["usageMetadata"]
+    if not isinstance(u, dict):
+        raise ValueError("USAGE_MISSING" if u is None else "USAGE")
     if (response.get("modelVersion") != budget.MODEL
-            or u.get("serviceTier", "standard") not in ("standard", "STANDARD")
-            or u.get("toolUsePromptTokenCount", 0) != 0):
+            or u.get("serviceTier", "standard") not in ("standard", "STANDARD")):
+        if diag is not None:
+            diag["error"] = "MODEL_OR_TIER_BREACH"
+        return None
+    if u.get("toolUsePromptTokenCount", 0) != 0:
+        if diag is not None:
+            diag["error"] = "USAGE_BREACH"
         return None
     for field, limit in (("totalTokenCount", budget.CONTEXT),
                          ("promptTokenCount", budget.CONTEXT),
                          ("thoughtsTokenCount", budget.OUTPUT),
                          ("candidatesTokenCount", budget.OUTPUT)):
         if type(u.get(field)) is int and u[field] > limit:
+            if diag is not None:
+                diag["error"] = "USAGE_LIMIT_BREACH"
             return None
     p, t, a, total = (u[k] for k in ("promptTokenCount", "thoughtsTokenCount",
                                      "candidatesTokenCount", "totalTokenCount"))
     if any(type(n) is not int or n < 0 for n in (p, t, a, total)):
         raise ValueError("USAGE")
     if p + t + a != total or t + a > budget.OUTPUT or not p or not a:
+        if diag is not None:
+            diag["error"] = "USAGE_LIMIT_BREACH" if t + a > budget.OUTPUT else "USAGE_BREACH"
         return None
     _check_optional(u, p, a)
     return p, t, a, p * 3 + (t + a) * 15
@@ -542,9 +896,9 @@ def output(response, key):
         if isinstance(cands, list):
             diag["candidate_count"] = min(len(cands), 999)
             if len(cands) == 1 and isinstance(cands[0], dict):
-                fr = cands[0].get("finishReason")
-                if type(fr) is str:
-                    diag["finish_reason"] = fr if fr in SAFE_FINISH_REASONS else "UNRECOGNIZED"
+                if "finishReason" in cands[0]:
+                    fr = cands[0]["finishReason"]
+                    diag["finish_reason"] = fr if (type(fr) is str and fr in SAFE_FINISH_REASONS) else "UNRECOGNIZED"
                 content_obj = cands[0].get("content")
                 if isinstance(content_obj, dict) and isinstance(content_obj.get("parts"), list):
                     parts_list = content_obj["parts"]
@@ -610,88 +964,177 @@ def _dispatch(store, identity, version, *, diag_path=None):
         return "BLOCKED"
     if not store.begin(identity, "gemini", now()):
         return "ALREADY_STARTED_OR_EXPIRED"
-    target = diag_path if diag_path is not None else globals()["diag_path"](store, identity)
-    attempt_utc = now()
-    t0 = time.monotonic()
-    diag = _new_diag(identity, digest(bundle), digest(data), attempt_utc)
-    token = _ACTIVE_DIAG.set(diag)
+    # Isolate all diagnostic setup so helper failures after store.begin() cannot
+    # escape and leave seat.db stuck in INTENT.
+    target = None
+    attempt_utc = None
+    t0 = None
+    diag = None
+    token = None
+    try:
+        target = diag_path if diag_path is not None else globals()["diag_path"](store, identity)
+    except Exception:
+        target = None
+    try:
+        attempt_utc = _opt_utc(now())
+    except Exception:
+        attempt_utc = None
+    try:
+        t0 = time.monotonic()
+    except Exception:
+        t0 = None
+    try:
+        diag = _new_diag(identity, digest(bundle), digest(data), attempt_utc)
+        token = _ACTIVE_DIAG.set(diag)
+    except Exception:
+        diag = None
+        token = None
     reserved = False
     sealed = False
-    recorded = False
+    recorded_state = None
     finalized = False
+
+    def _elapsed():
+        if t0 is None:
+            return 0
+        try:
+            return max(0, min(int((time.monotonic() - t0) * 1000), 86_400_000))
+        except Exception:
+            return 0
+
+    def _safe_now_utc():
+        try:
+            return _opt_utc(now())
+        except Exception:
+            return None
+
+    def persist_in_progress():
+        try:
+            if diag is None:
+                return
+            diag["stage"] = "DEADLINE"
+            diag["transport"] = "UNKNOWN_0_OR_1"
+            diag["recorded_utc"] = _safe_now_utc()
+            diag["elapsed_ms"] = _elapsed()
+            safe = _safe_diag(diag)
+            store.last_diag = safe
+            _write_diag(target, safe)
+        except Exception:
+            pass
 
     def finalize(outcome, usage_state, error=None):
         nonlocal finalized
         if finalized:
             return
-        diag["phase"] = "FINAL"
-        diag["outcome"] = outcome
-        diag["usage_state"] = usage_state
-        if error is not None:
-            diag["error"] = error
-        diag["recorded_utc"] = now()
-        diag["elapsed_ms"] = max(0, min(int((time.monotonic() - t0) * 1000), 86_400_000))
-        safe = _safe_diag(diag)
-        store.last_diag = safe
-        _write_diag(target, safe)
         finalized = True
+        try:
+            if recorded_state == "METERED":
+                outcome, usage_state = "SEALED_AWAITING_INVOICE", "METERED"
+            elif recorded_state == "BREACH":
+                outcome, usage_state = "BREACH", "BREACH"
+            elif recorded_state == "UNKNOWN":
+                outcome, usage_state = "UNKNOWN", "UNKNOWN"
+            base = diag if diag is not None else _new_diag(identity, digest(bundle), digest(data), attempt_utc)
+            base["phase"] = "FINAL"
+            base["outcome"] = outcome
+            base["usage_state"] = usage_state
+            if error is not None:
+                base["error"] = error
+            base["recorded_utc"] = _safe_now_utc()
+            base["elapsed_ms"] = _elapsed()
+            safe = _safe_diag(base)
+            store.last_diag = safe
+            _write_diag(target, safe)
+        except Exception:
+            pass
 
     try:
-        diag["stage"] = "RESERVE"
-        diag["transport"] = "NOT_SENT"
+        if diag is not None:
+            diag["stage"] = "RESERVE"
+            diag["transport"] = "NOT_SENT"
         budget.reserve(identity, digest(bundle), digest(data))
         reserved = True
         # Persist crash-recovery marker immediately after reserve commits.
-        diag["stage"] = "DEADLINE"
-        diag["transport"] = "UNKNOWN_0_OR_1"
-        diag["recorded_utc"] = now()
-        diag["elapsed_ms"] = max(0, min(int((time.monotonic() - t0) * 1000), 86_400_000))
-        store.last_diag = _safe_diag(diag)
-        _write_diag(target, diag)
+        persist_in_progress()
         if instant(now()) > instant(bundle["deadline"]):
-            diag["transport"] = "NOT_SENT"
+            if diag is not None:
+                diag["transport"] = "NOT_SENT"
             raise ValueError("EXPIRED")
-        diag["stage"] = "POST"
-        diag["transport"] = "UNKNOWN_0_OR_1"
+        if diag is not None:
+            diag["stage"] = "POST"
+            diag["transport"] = "UNKNOWN_0_OR_1"
         raw_bytes = _post(data, key)
-        diag["stage"] = "PARSE"
-        diag["transport"] = "RESPONSE_RECEIVED"
+        if diag is not None:
+            diag["stage"] = "PARSE"
+            diag["transport"] = "RESPONSE_RECEIVED"
         response = parse(raw_bytes)
-        diag["stage"] = "METER"
+        if diag is not None:
+            diag["stage"] = "METER"
         usage = meter(response)
         if usage is None:
+            breach_err = (
+                diag["error"]
+                if diag is not None and diag.get("error") in ("MODEL_OR_TIER_BREACH", "USAGE_LIMIT_BREACH", "USAGE_BREACH")
+                else "MODEL_OR_TIER_BREACH"
+            )
+            if diag is not None:
+                diag["error"] = breach_err
             budget.record(identity, "BREACH")
-            recorded = True
+            recorded_state = "BREACH"
             store._seal(identity, "gemini", None, now(), control="UNKNOWN")
             sealed = True
-            finalize("BREACH", "BREACH", "MODEL_OR_TIER_BREACH")
+            finalize("BREACH", "BREACH", breach_err)
             return "BREACH"
-        diag["stage"] = "OUTPUT"
+        if diag is not None:
+            diag["stage"] = "OUTPUT"
         value = output(response, key)
-        diag["stage"] = "SEAL"
+        if diag is not None:
+            diag["stage"] = "SEAL"
         store.seal(identity, "gemini", value, now())
         sealed = True
-        diag["stage"] = "LEDGER"
+        if diag is not None:
+            diag["stage"] = "LEDGER"
         budget.record(identity, "METERED", usage)
-        recorded = True
-        diag["stage"] = "COMPLETE"
+        recorded_state = "METERED"
+        if diag is not None:
+            diag["stage"] = "COMPLETE"
         finalize("SEALED_AWAITING_INVOICE", "METERED", "NONE")
         return "SEALED_AWAITING_INVOICE"
     except Exception as exc:
-        err = _classify_error(diag["stage"], exc, diag)
-        diag["error"] = err
+        stage = diag["stage"] if diag is not None else "POST"
+        err = _classify_error(stage, exc, diag or {})
+        if diag is not None and recorded_state not in ("METERED", "BREACH"):
+            diag["error"] = err
         try:
-            if reserved and not recorded:
+            if reserved and recorded_state is None:
                 budget.record(identity, "UNKNOWN")
-                recorded = True
+                recorded_state = "UNKNOWN"
             if not sealed:
                 store._seal(identity, "gemini", None, now(), control="UNKNOWN")
                 sealed = True
         finally:
-            finalize("UNKNOWN" if reserved else "BLOCKED", "UNKNOWN" if reserved else None, err)
+            if recorded_state == "METERED":
+                finalize("SEALED_AWAITING_INVOICE", "METERED", "NONE")
+            elif recorded_state == "BREACH":
+                breach_err = (
+                    diag["error"]
+                    if diag is not None and diag.get("error") in ("MODEL_OR_TIER_BREACH", "USAGE_LIMIT_BREACH", "USAGE_BREACH")
+                    else "MODEL_OR_TIER_BREACH"
+                )
+                finalize("BREACH", "BREACH", breach_err)
+            else:
+                finalize("UNKNOWN" if reserved else "BLOCKED", "UNKNOWN" if reserved else None, err)
+        if recorded_state == "METERED":
+            return "SEALED_AWAITING_INVOICE"
+        if recorded_state == "BREACH":
+            return "BREACH"
         return "UNKNOWN" if reserved else "BLOCKED"
     finally:
-        _ACTIVE_DIAG.reset(token)
+        if token is not None:
+            try:
+                _ACTIVE_DIAG.reset(token)
+            except Exception:
+                pass
 
 
 def main():
@@ -724,9 +1167,9 @@ def main():
         return budget.reconcile(args.identity, *args.verified_final_gross_credit_cash)
     if args.action == "diag":
         db_path = Path(args.db)
-        if not db_path.is_file():
+        if _has_link_component(db_path) or not _is_regular_single_link(db_path):
             return None
-        return read_diag(_diag_file(db_path.resolve(), args.identity))
+        return read_diag(_diag_file(_OS.path.abspath(str(db_path)), args.identity), expected_identity=args.identity)
     if args.action == "send" and not Path(args.db).is_file():
         return "BLOCKED"
     store = NeonAdapter(args.db)

@@ -139,14 +139,19 @@ $env:PYTHONTZPATH='C:/Users/VisMed/miniconda3/pkgs/tzdata-2025b-h04d1e81_0/share
 ### 儲存與安全界線
 
 - **獨立旁檔（不改三庫結構）**：對檔案型 `seat.db` 寫入同目錄 `<seat_db>.neon-diag-<identity_hash16>.json`（`:memory:` 僅存 `store.last_diag`，除非顯式傳入 `diag_path`）；完全不動 `seat.db`、`ledger`、`anchor` 的資料表、trigger、價格檔或預算語意。
-- **有界與白名單（`neon-diag-v1`，上限 `1,024` bytes）**：僅允許列舉與驗證過型別的欄位：`stage`、`error`、`transport`（`NOT_SENT` / `UNKNOWN_0_OR_1` / `RESPONSE_RECEIVED`）、原始狀態列解析之 `http_version`（`HTTP/1.0` / `HTTP/1.1`）與 `http_status`（`100..599` 整數）、`finish_reason`（固定白名單或 `UNRECOGNIZED`）、驗證後非負整數 `usage`（排除布林/浮點/負值）、布林旗標（`model_match`、`service_tier_ok`、`content_encoding_present`、`has_thought_part`）、整數計數（`extra_usage_field_count`、`unknown_part_field_count`、`candidate_count`、`part_count`、`response_bytes`）與內部字面代碼（`missing_field`、`framing_code`）。若仍超限則退回最小截斷核心紀錄（`truncated: true`）。
+- **有界與白名單（`neon-diag-v1`，上限 `1,024` bytes）**：僅允許列舉與驗證過型別的欄位：`stage`、`error`、`transport`（`NOT_SENT` / `UNKNOWN_0_OR_1` / `RESPONSE_RECEIVED`）、原始狀態列解析之 `http_version`（`HTTP/1.0` / `HTTP/1.1`）與 `http_status`（`100..599` 整數）、`finish_reason`（固定白名單或 `UNRECOGNIZED`，含非字串 `finishReason`）、驗證後非負整數 `usage`（上限 `10^12`，超過時設 `usage_overflow=true`，排除布林/浮點/負值）、布林旗標（`model_match`、`service_tier_ok`、`content_encoding_present`、`has_thought_part`、`usage_overflow`）、整數計數（`extra_usage_field_count`、`unknown_part_field_count`、`candidate_count`、`part_count`、`response_bytes`）與內部字面代碼（`missing_field`、`framing_code`）。`attempt_utc` / `recorded_utc` 須符合 ASCII ISO-8601（長度 `<= 40`），否則設為 `null`；省略值為 `null` 的可選欄位與 `content_encoding_present=false` 以保留充足空間避免正常完整回應觸發截斷。若仍超限則退回最小截斷核心紀錄（`truncated: true`）且永遠保留 `identity_hash`。
+- **錯誤分類精細化**：
+  - 遠端未送回任何位元組即關閉連線（0-byte EOF）獨立記為 `EOF_BEFORE_STATUS`（`transport="UNKNOWN_0_OR_1"`、`http_status=null`），與畸形狀態列 `HTTP_STATUS_INVALID` 區分；無尾隨空白之狀態列（如 `HTTP/1.1 429\r\n`）依嚴格正則政策記為 `HTTP_STATUS_INVALID`（`http_status=null`、`transport="RESPONSE_RECEIVED"`）。
+  - `BREACH` 依實際原因區分 `MODEL_OR_TIER_BREACH`、`USAGE_LIMIT_BREACH`（上下文/輸出/合計上限）與 `USAGE_BREACH`（加總不符、工具用量非零或零輸入/零答案）；`usageMetadata: null` 記為 `USAGE_MISSING`、非物件記為 `USAGE_INVALID`。
 - **絕不記錄秘密或供應商自由文字**：不記錄例外訊息（僅依例外型別與內部代碼分類）、HTTP 原因片語、標頭值、prompt、原始回應、金鑰或環境變數。`identity` 僅存 SHA256。
-- **原子性、崩潰恢復與不遮蔽權威狀態**：
+- **排他鎖、防覆寫、連結防護與不遮蔽權威狀態**：
   1. `budget.reserve` 提交後立即寫入 `phase="IN_PROGRESS"`、`transport="UNKNOWN_0_OR_1"`；若在送出期間崩潰（如 `KeyboardInterrupt`），`recover()` 後仍保留該不確定紀錄與全額預留。
   2. `CONNECT`（含 TLS）失敗誠實標記 `NOT_SENT`；`REQUEST` 起及未讀到狀態列的 `STATUS` 逾時/EOF 一律標記 `UNKNOWN_0_OR_1`；讀到非空原始回應列後標記 `RESPONSE_RECEIVED`。
-  3. 終態 `FINAL` 以同目錄 `O_CREAT|O_EXCL`（`0o600`）暫存檔、`flush` + `os.fsync` + `os.replace` 原子寫入；拒絕符號連結與目錄，且已存在的 `FINAL` 絕不覆寫。
-  4. 診斷寫入失敗被隔離捕捉，**絕不遮蔽權威 `UNKNOWN` / `BREACH` / `SEALED_AWAITING_INVOICE`、不釋放預留、不重試、不捏造帳務**。
-- **唯讀查詢 CLI**：`.venv/Scripts/python -m tenseat.neon diag --db <seat.db> --identity <id>`（不建立空庫、不修改任何檔案；無檔回傳 `null`）。
+  3. 寫入以同目錄專屬 `.lock` 檔（`O_CREAT|O_EXCL`）進行跨程序互斥序列化，並以 `O_CREAT|O_EXCL` 暫存檔、`flush` + `os.fsync` + `os.replace` 原子更新；鎖內重驗既有檔案僅在「不存在」或「同 `identity_hash` 且合法 `IN_PROGRESS`」時允許覆蓋。任何暫時性讀取失敗（如 `PermissionError`）、損毀/非 schema 檔案、不同 `identity_hash`、或已存在的 `FINAL` 一律拒絕寫入。
+  4. **Windows ACL 限制**：Windows NTFS 上 `os.open(..., 0o600)` 不會建立 POSIX 僅限擁有者 ACL，實際權限沿用父目錄 ACL；持有人須自行保護 `seat.db` 所在目錄之 Windows ACL。
+  5. **連結與身份綁定防護**：`read_diag`、`_write_diag` 與 CLI `diag` 一律拒絕符號連結（symlink）、Windows NTFS Directory Junction / reparse point（含父目錄）與硬連結（`st_nlink != 1`），並檢查 `lstat`/`fstat` 裝置與 inode 一致；CLI `diag` 改用詞法 `os.path.abspath`（與 SQLite `PRAGMA database_list` 一致，不以 `.resolve()` 隱性穿透連結）。`read_diag` 驗證嚴格白名單、拒絕未知鍵與非 printable ASCII 字元（含 C1 控制與雙向覆寫字元），且 CLI `diag` 強制核對 `identity_hash == sha256(identity)`。
+  6. 診斷輔助函式（`diag_path`、`now`、`time.monotonic`、`persist_in_progress`、`finalize`、`_write_diag`）全部獨立捕捉隔離，且依已提交之 `recorded_state` 維護一致性，**絕不遮蔽權威 `UNKNOWN` / `BREACH` / `SEALED_AWAITING_INVOICE`、不遺留未封存 `INTENT`、不釋放預留、不重試、不捏造帳務**。
+- **唯讀查詢 CLI**：`.venv/Scripts/python -m tenseat.neon diag --db <seat.db> --identity <id>`（不建立空庫、不修改任何檔案；無檔、連結、身份不符或格式異常均回傳 `null`）。
 - **相容性**：保留 `_post(data, key)` 兩參數簽章（改以 `contextvars.ContextVar` 傳遞診斷內容）並於模組匯入時保存 `_SSL_ERROR = ssl.SSLError`；所有原有嚴格回應拒收邏輯不變（不將畸形或不完整輸出轉為 `VALID`）。
 
 ### 離線驗證結果
@@ -155,3 +160,20 @@ $env:PYTHONTZPATH='C:/Users/VisMed/miniconda3/pkgs/tzdata-2025b-h04d1e81_0/share
 - 全套封鎖 socket 執行：首輪 `537 passed`，其餘 2 failed + 7 errors 均為高負載下無關模組 `tenseat/research/parser.py` 子程序 5 秒 `subprocess.TimeoutExpired`；單獨重跑 `tests/test_research.py` 得 `79 passed in 81.80s`（合計 546/546 通過）。
 - 歷史 `input_inventory` 雜湊：`33/33` 一致。
 - 未讀取或修改真實 `.env`、真實金鑰或正式帳本/錨點/輸出；零網路/API/模型呼叫。待協調者指派獨立 Neon 覆核。
+
+### 獨立 Neon 覆核後修正驗證（基線 `4f7e65e`，2026-12-28）
+
+針對獨立 Neon 覆核報告（3 項 P1、3 項 P2、1 項 P3）完成離線最小修補與回歸驗證（未動 `tenseat/neon_budget.py`、`tenseat/subscription.py`、`tenseat/neon-v1.json` 或外部腳本；原 Item 47 e581 維持結案 `UNKNOWN`、`4,730,112` 微美元鎖定、`used=4,740,112`）：
+
+- **P1-1（`FINAL` 併發覆寫與暫時性讀取失敗/損毀覆蓋）**：改用同目錄 `.lock`（`O_CREAT|O_EXCL`，含過期偵測與 `(st_dev, st_ino)` 核對釋放）序列化寫入，鎖內僅允許在「不存在」或「同 `identity_hash` 且合法 `IN_PROGRESS`」時覆蓋；任何 `PermissionError`、損毀/非 schema、不同 `identity_hash` 或已存在 `FINAL` 一律拒寫。
+- **P1-2（診斷輔助函式遮蔽與遺留 `INTENT`）**：將 `diag_path`、`now`、`time.monotonic`、`_new_diag`、`persist_in_progress`、`finalize` 全部隔離捕捉並追蹤已提交之 `recorded_state`，確保診斷失敗永不遮蔽 `SEALED_AWAITING_INVOICE` / `BREACH` / `UNKNOWN`、永不遺留未封存 `INTENT`、且旁檔狀態不與權威帳本矛盾。
+- **P1-3（`read_diag` / CLI `diag` 身份綁定、嚴格驗證與連結防護）**：`read_diag(path, expected_identity=None)` 拒未知鍵、非 printable ASCII（含 C1 控制與雙向覆寫字元）、型別錯誤與錯位 `identity_hash`；CLI `diag` 改採詞法 `os.path.abspath`（與 `PRAGMA database_list` 一致）並必傳 `expected_identity`；讀寫全面拒 symlink、NTFS junction / link reparse point（含父目錄）與硬連結（`st_nlink != 1`），並核對 `lstat`/`fstat` 一致。
+- **P2-1 / P2-2（時間戳驗證與 1,024-byte 餘裕）**：`_opt_utc` 嚴格驗證 ASCII ISO-8601（`<= 40` 字元），無效字串一律置 `null`；省略值為 `null` 的可選欄位與 `content_encoding_present=false`，使含完整可選 usage 的正常回應穩定低於 `1,024` bytes 且不截斷；`truncated: true` 保底永遠保留 `identity_hash`。
+- **P2-3（錯誤分類精細化與超界 usage 保留）**：區分 `MODEL_OR_TIER_BREACH`、`USAGE_LIMIT_BREACH`、`USAGE_BREACH`；usage 整數上限提高至 `10^12` 並設 `usage_overflow=true`；`usageMetadata: null` 記 `USAGE_MISSING`、非物件記 `USAGE_INVALID`；非字串 `finishReason` 記 `UNRECOGNIZED` / `FINISH_REASON`。
+- **P3-1（空 EOF 與 Windows ACL 誠實度）**：0-byte EOF 獨立記 `EOF_BEFORE_STATUS`；已於本節明列 Windows NTFS `0o600` 不強制 POSIX 僅限擁有者 ACL 與 `HTTP/1.1 429\r\n` 嚴格拒收策略。
+
+**離線驗證（封鎖 socket、`PYTHONDONTWRITEBYTECODE=1`、外部快取/暫存）**：
+- `tests/test_neon_diagnostics.py`：**60 passed in 12.66s**（含多執行緒、4 程序跨程序競爭、`PermissionError` / 損毀 / 錯 identity、5 類 `finalize`/`diag_path` 隔離、hardlink / junction / mock symlink、`usage_overflow`、`EOF_BEFORE_STATUS` 等新增回歸測試）。
+- 獨立對抗探針重跑（`adversarial_probes.py` + `adversarial_probes_2.py`）：14/14 金絲雀零外洩且全部鎖定 `4,740,112`（封包大小由 `855–954` bytes 降至 `565–869` bytes），`tenseat.subscription` 未匯入 `tenseat.neon`。
+- 歷史 `input_inventory` SHA-256：**33/33 一致**。
+- 單次全套回歸：`571 passed, 1 failed in 214.68s`（唯一失敗為無關模組 `tenseat/research/download.py:171` 於 Windows NTFS 之暫時性 `PermissionError: [WinError 5]`）；單獨重跑 `tests/test_download.py` 得 **24 passed in 7.17s**；未修改任何 timeout。待原獨立 Neon 覆核。

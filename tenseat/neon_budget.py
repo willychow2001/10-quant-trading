@@ -1,8 +1,11 @@
 """One local Gate D cash envelope. All money in integer micro-USD."""
 from decimal import Decimal, localcontext
 import json
+import os
 import sqlite3
 import re
+import stat
+import sys
 import uuid
 from contextlib import closing, contextmanager
 from pathlib import Path
@@ -28,7 +31,7 @@ HOLD = ((CONTEXT * 3 + OUTPUT * 15) * 3 + 1) // 2
 DEFAULT_ENVELOPE = "full-v1"
 SMALL_ENVELOPE = "small-v1"
 SMALL_PRICE = Path(__file__).with_name("neon-small-v1.json")
-SMALL_PIN = "45c698a967652da60bea4a6fcb834bf4ebd01b5c994a4c6a36c9fa03f0723b01"
+SMALL_PIN = "384b68cdebc326b897f4e215fb427f9b841260e7c80ec569fc69d37ccdaa4474"
 SMALL_VERSION = "neon-small-20261228-v1"
 SMALL_MAX_WIRE_BYTES = 2_048
 SMALL_BYTE_TO_TOKEN_FACTOR = 1
@@ -39,10 +42,24 @@ SMALL_TOTAL = SMALL_INPUT + SMALL_OUTPUT  # 8,704
 SMALL_PRE_BUFFER_MAX = SMALL_INPUT * 3 + SMALL_OUTPUT * 15  # 32,256
 SMALL_BUFFER_NUM = 2
 SMALL_BUFFER_DEN = 1
-SMALL_HOLD = (SMALL_PRE_BUFFER_MAX * SMALL_BUFFER_NUM + SMALL_BUFFER_DEN - 1) // SMALL_BUFFER_DEN  # 64,512
+SMALL_HOLD = (SMALL_PRE_BUFFER_MAX * SMALL_BUFFER_NUM + SMALL_BUFFER_DEN - 1) // SMALL_BUFFER_DEN  # 64,512 (hypothetical estimate only)
 SMALL_TARGET_CEILING = 100_000
 SMALL_TOKEN_BOUND_STATUS = "CONSERVATIVE_ENGINEERING_BOUND_NOT_VENDOR_PROOF"
 ORIGINAL_ATTEMPT_IDENTITY = "neon-synthetic-01"
+EXPECTED_MSIX_PFN = "PythonSoftwareFoundation.Python.3.13_qbz5n2kfra8p0"
+UNSAFE_TRUST_PROXY_ENV_VARS = (
+    "PYTHONPATH", "PYTHONHOME", "PYTHONSTARTUP", "PYTHONUSERBASE", "PYTHONINSPECT",
+    "SSLKEYLOGFILE", "SSL_CERT_FILE", "SSL_CERT_DIR",
+    "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE", "NODE_EXTRA_CA_CERTS",
+    "HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "NO_PROXY",
+    "https_proxy", "http_proxy", "all_proxy", "no_proxy",
+)
+_LINK_REPARSE_TAGS = frozenset({
+    getattr(stat, "IO_REPARSE_TAG_SYMLINK", 0xA000000C),
+    getattr(stat, "IO_REPARSE_TAG_MOUNT_POINT", 0xA0000003),
+})
+_MSIX_PFN_RE = re.compile(r"(?:Program Files\\WindowsApps|Microsoft\\WindowsApps)\\([^\\/]+)", re.IGNORECASE)
+_MSIX_FAMILY_RE = re.compile(r"^([A-Za-z0-9.\-]+)_[0-9.]+_[A-Za-z0-9]+__([A-Za-z0-9]+)$")
 _SMALL_IDENTITY_RE = re.compile(r"[a-z0-9][a-z0-9-]{2,47}")
 
 ENVELOPES = {
@@ -167,11 +184,139 @@ def verify_small_price(version):
     return spec
 
 
+def _is_link_stat(st):
+    return (
+        stat.S_ISLNK(st.st_mode)
+        or getattr(st, "st_reparse_tag", 0) in _LINK_REPARSE_TAGS
+    )
+
+
+def _check_one_path_link(p, *, allow_missing=False):
+    try:
+        st = os.lstat(str(p))
+    except FileNotFoundError:
+        return False if allow_missing else True
+    except OSError:
+        return True
+    if _is_link_stat(st):
+        return True
+    is_junc = getattr(p, "is_junction", None)
+    if callable(is_junc):
+        try:
+            if is_junc():
+                return True
+        except OSError:
+            return True
+    return False
+
+
+def _has_link_component(path):
+    """Reject symlinks, NTFS directory junctions, and link reparse points on leaf or any ancestor."""
+    try:
+        raw_str = os.fspath(path)
+        if not raw_str or "\x00" in raw_str:
+            return True
+    except TypeError:
+        return True
+    raw = Path(raw_str)
+    if ".." in raw.parts:
+        prefix = None
+        for part in raw.parts:
+            prefix = Path(part) if prefix is None else prefix / part
+            if _check_one_path_link(prefix, allow_missing=True):
+                return True
+    abs_path = Path(os.path.abspath(raw_str))
+    if _check_one_path_link(abs_path, allow_missing=True):
+        return True
+    for parent in abs_path.parents:
+        if _check_one_path_link(parent, allow_missing=False):
+            return True
+    return False
+
+
+def _extract_msix_pfn(path_text):
+    if not path_text:
+        return None
+    norm = str(path_text).replace("/", "\\")
+    match = _MSIX_PFN_RE.search(norm)
+    if not match:
+        return None
+    raw_name = match.group(1)
+    # Program Files\WindowsApps includes version/arch: Name_Ver_Arch__PubId -> Name_PubId
+    fam = _MSIX_FAMILY_RE.match(raw_name)
+    if fam:
+        return f"{fam.group(1)}_{fam.group(2)}"
+    return raw_name
+
+
+def inspect_runtime_namespace(*, base_prefix=None, base_executable=None, platform=None):
+    """Pure runtime namespace inspection (never accesses real formal DBs or secrets)."""
+    plat = sys.platform if platform is None else platform
+    bp = sys.base_prefix if base_prefix is None else base_prefix
+    be = getattr(sys, "_base_executable", "") if base_executable is None else base_executable
+    if plat != "win32":
+        return {"mode": "NON_WINDOWS", "package_family_name": None, "local_appdata_split_risk": False}
+    pfn_prefix = _extract_msix_pfn(bp)
+    pfn_exec = _extract_msix_pfn(be)
+    if pfn_prefix is not None or pfn_exec is not None:
+        if pfn_prefix and pfn_exec and pfn_prefix.casefold() != pfn_exec.casefold():
+            raise ValueError("RUNTIME_NAMESPACE_MISMATCH")
+        pfn = pfn_prefix or pfn_exec
+        return {"mode": "MSIX_VIRTUALIZED", "package_family_name": pfn, "local_appdata_split_risk": True}
+    return {"mode": "NATIVE_WIN32", "package_family_name": None, "local_appdata_split_risk": True}
+
+
+def require_expected_msix_namespace(*, expected_pfn=EXPECTED_MSIX_PFN, base_prefix=None,
+                                    base_executable=None, platform=None):
+    """Fail closed if runtime namespace does not match the pinned original host MSIX PFN."""
+    info = inspect_runtime_namespace(
+        base_prefix=base_prefix, base_executable=base_executable, platform=platform
+    )
+    if (info["mode"] != "MSIX_VIRTUALIZED"
+            or not isinstance(info["package_family_name"], str)
+            or info["package_family_name"].casefold() != expected_pfn.casefold()):
+        raise ValueError("RUNTIME_NAMESPACE_MISMATCH")
+    return info
+
+
+def assert_safe_env_overrides(environ=None):
+    """Fail closed on unsafe Python/TLS/proxy environment overrides without reading/logging values."""
+    env = os.environ if environ is None else environ
+    for name in UNSAFE_TRUST_PROXY_ENV_VARS:
+        if env.get(name):
+            raise ValueError("UNSAFE_ENV_OVERRIDE")
+
+
+def require_small_token_bound_proof(spec):
+    """Hard fail-closed gate: offline scope has NO vendor-proven token bound.
+
+    No operator confirmation, string label, margin, or post-hoc BREACH may waive
+    this gate. Do NOT invent a proof status or self-signed JSON bypass here;
+    unlocking requires a separate reviewed evidence workflow and code change.
+    """
+    raise ValueError("SMALL_TOKEN_BOUND_UNPROVEN")
+
+
 @contextmanager
 def _locked(path):
-    if path.is_symlink():
+    if _has_link_component(path):
+        raise ValueError("AUTHORITY")
+    try:
+        pre = os.lstat(os.fspath(path))
+    except FileNotFoundError:
+        raise sqlite3.OperationalError("AUTHORITY_MISSING") from None
+    except OSError:
+        raise ValueError("AUTHORITY") from None
+    if not stat.S_ISREG(pre.st_mode) or pre.st_nlink != 1 or _is_link_stat(pre):
         raise ValueError("AUTHORITY")
     with closing(sqlite3.connect(path.as_uri() + "?mode=rw", uri=True, timeout=10)) as db:
+        try:
+            post = os.lstat(os.fspath(path))
+        except OSError:
+            raise ValueError("AUTHORITY") from None
+        if (not stat.S_ISREG(post.st_mode) or post.st_nlink != 1 or _is_link_stat(post)
+                or (pre.st_dev, pre.st_ino) != (post.st_dev, post.st_ino)):
+            raise ValueError("AUTHORITY")
         db.execute("PRAGMA synchronous=FULL")
         with db:
             db.execute("BEGIN IMMEDIATE")
@@ -250,17 +395,21 @@ def activate_once(run, prior, audit_sha256):
         anchor.execute("INSERT INTO history VALUES(1,?,?,?)", (epoch, audit_sha256, _snapshot(db)))
 
 
-def _valid_small_usage(prompt, thoughts, answer, gross):
+def _valid_usage_for_spec(spec, prompt, thoughts, answer, gross):
     return (
         all(type(x) is int and x >= 0 for x in (prompt, thoughts, answer, gross))
-        and 0 < prompt <= SMALL_INPUT
-        and thoughts <= SMALL_OUTPUT
-        and 0 < answer <= SMALL_OUTPUT
-        and thoughts + answer <= SMALL_OUTPUT
-        and prompt + thoughts + answer <= SMALL_TOTAL
+        and 0 < prompt <= spec["max_input"]
+        and thoughts <= spec["max_output"]
+        and 0 < answer <= spec["max_output"]
+        and thoughts + answer <= spec["max_output"]
+        and prompt + thoughts + answer <= spec["max_total"]
         and gross == prompt * 3 + (thoughts + answer) * 15
-        and gross <= SMALL_PRE_BUFFER_MAX
+        and gross <= spec["max_pre_buffer"]
     )
+
+
+def _valid_small_usage(prompt, thoughts, answer, gross):
+    return _valid_usage_for_spec(ENVELOPES[SMALL_ENVELOPE], prompt, thoughts, answer, gross)
 
 
 def balance(db):
@@ -284,7 +433,8 @@ def balance(db):
 def reserve(identity, request_hash, wire_hash, *, envelope=DEFAULT_ENVELOPE):
     spec = _envelope_spec(envelope)
     if envelope == SMALL_ENVELOPE:
-        verify_small_price(SMALL_VERSION)
+        small_spec = verify_small_price(SMALL_VERSION)
+        require_small_token_bound_proof(small_spec)
     with transaction() as db:
         status = balance(db)
         if status["stopped"] or status["used"] + spec["hold"] > LIMIT:
@@ -311,10 +461,13 @@ def reconcile(identity, gross, credits, cash):
     with transaction() as db:
         balance(db)
         key = digest(identity)
-        [(expected, hold_amount)] = db.execute("""SELECT gross,amount FROM results JOIN holds USING(id)
-                                   WHERE id=? AND state='METERED'""", (key,))
+        [(prompt, thoughts, answer, expected, hold_amount)] = db.execute("""
+            SELECT prompt,thoughts,answer,gross,amount FROM results JOIN holds USING(id)
+            WHERE id=? AND state='METERED'""", (key,))
         spec = _envelope_by_hold(hold_amount)
-        valid = (all(type(x) is int and 0 <= x <= LIMIT for x in (gross, credits, cash))
+        usage_ok = _valid_usage_for_spec(spec, prompt, thoughts, answer, expected)
+        valid = (usage_ok
+                 and all(type(x) is int and 0 <= x <= LIMIT for x in (gross, credits, cash))
                  and expected <= spec["max_pre_buffer"]
                  and gross == expected and credits <= gross
                  and gross - credits <= cash <= _ceil_ratio(gross, spec["buffer_num"], spec["buffer_den"])
@@ -328,9 +481,10 @@ def reconcile(identity, gross, credits, cash):
 
 
 def small_preflight_existing(prior, *, old_identity=ORIGINAL_ATTEMPT_IDENTITY, new_identity=None):
-    """Read-only gate verifying existing authority and retained UNKNOWN hold before small opt-in."""
+    """Read-only gate verifying existing authority, then hard-blocking unproven small token bound."""
     _check_prior(prior)
-    verify_small_price(SMALL_VERSION)
+    small_spec = verify_small_price(SMALL_VERSION)
+    require_small_token_bound_proof(small_spec)
     if new_identity is not None:
         validate_small_identity(new_identity)
     with transaction() as db:

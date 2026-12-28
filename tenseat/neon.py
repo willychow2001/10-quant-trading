@@ -1155,6 +1155,10 @@ def dispatch(store, identity, *, enabled=False, verified_price=None, cash_bound=
     try:
         return _dispatch(store, identity, verified_price, diag_path=diag_path,
                          envelope=chosen, verified_small_price=verified_small_price)
+    except ValueError as exc:
+        if exc.args == ("SMALL_TOKEN_BOUND_UNPROVEN",):
+            return "BLOCKED_TOKEN_BOUND_UNPROVEN"
+        return "BLOCKED_OR_UNKNOWN"
     except Exception:
         return "BLOCKED_OR_UNKNOWN"
 
@@ -1163,7 +1167,8 @@ def _dispatch(store, identity, version, *, diag_path=None,
               envelope=budget.DEFAULT_ENVELOPE, verified_small_price=None):
     budget.verify_price(version)
     if envelope == budget.SMALL_ENVELOPE:
-        budget.verify_small_price(verified_small_price)
+        small_spec = budget.verify_small_price(verified_small_price)
+        budget.require_small_token_bound_proof(small_spec)
         budget.validate_small_identity(identity)
     bundles = store.bundles(identity)
     bundle = bundles["gemini"]

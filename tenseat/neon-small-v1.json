@@ -20,9 +20,10 @@
   "target_ceiling_micro_usd": 100000,
   "token_bound_status": "CONSERVATIVE_ENGINEERING_BOUND_NOT_VENDOR_PROOF",
   "assumptions": [
+    "BLOCKED OFFLINE PROTOTYPE ONLY: reserve_micro_usd=64512 is a hypothetical estimate, NOT a guaranteed cash bound, NOT vendor-proven, and NOT live approval",
+    "unproven token bound MUST fail closed before reserve() and dispatch(); no operator confirmation, string label, margin, or post-hoc BREACH may waive proof",
+    "no offline countTokens or vendor tokenizer proof exists; separate reviewed evidence workflow and code change are required before any live-capable small path",
     "single small synthetic printable ASCII JSON payload only; no tools, search, cache, batch, systemInstruction, responseSchema, or context reuse",
-    "max_input_tokens = max_wire_bytes * 1 + 6144 special/system/schema/thinking overhead reserve (NOT a vendor tokenizer proof; countTokens forbidden offline)",
-    "buffer_numerator/buffer_denominator = 2/1 (+100% local margin for tax/FX/rounding/fees; NOT a Google billing rule)",
-    "live preflight must re-verify pricing, tax, FX, rounding, minimum charges, top-ups, and shared spend; no account-wide cap guarantee"
+    "buffer_numerator/buffer_denominator = 2/1 (+100% hypothetical local margin for tax/FX/rounding/fees; NOT a Google billing rule); no account-wide cap guarantee"
   ]
 }

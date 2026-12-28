@@ -512,15 +512,15 @@ def _cleanup_failed_create(lock_str, fd, *, locked=False):
     """Clean up a newly O_EXCL-created lock fd on fstat/lock failure without racing."""
     lstat_fn = getattr(os, "lstat", _OS.lstat)
     close_fn = getattr(os, "close", _OS.close)
-    own_id = None
-    try:
-        lst = lstat_fn(lock_str)
-        if stat.S_ISREG(lst.st_mode) and lst.st_nlink == 1 and not _is_link_stat(lst):
-            own_id = (lst.st_dev, lst.st_ino)
-    except OSError:
-        own_id = None
     if _msvcrt is not None:
         # Windows pins the open handle against deletion; close first, then unlink if same inode.
+        own_id = None
+        try:
+            lst = lstat_fn(lock_str)
+            if stat.S_ISREG(lst.st_mode) and lst.st_nlink == 1 and not _is_link_stat(lst):
+                own_id = (lst.st_dev, lst.st_ino)
+        except OSError:
+            own_id = None
         if locked:
             _unlock_fd(fd)
         try:
@@ -530,10 +530,18 @@ def _cleanup_failed_create(lock_str, fd, *, locked=False):
         if own_id is not None:
             _unlink_if_same(lock_str, own_id)
     else:
-        # POSIX: unlink while still holding lock/fd, then unlock and close.
-        if own_id is not None:
-            _unlink_if_same(lock_str, own_id)
+        # POSIX: NEVER unlink without holding the exclusive kernel lock (unlink(2)
+        # removes the directory entry even while another holder holds flock(2) on the inode).
         if locked:
+            own_id = None
+            try:
+                lst = lstat_fn(lock_str)
+                if stat.S_ISREG(lst.st_mode) and lst.st_nlink == 1 and not _is_link_stat(lst):
+                    own_id = (lst.st_dev, lst.st_ino)
+            except OSError:
+                own_id = None
+            if own_id is not None:
+                _unlink_if_same(lock_str, own_id)
             _unlock_fd(fd)
         try:
             close_fn(fd)
@@ -617,6 +625,17 @@ def _acquire_diag_lock(lock_path):
 
         lock_state = _try_lock_fd(fd)
         if lock_state != "OK":
+            if lock_state == "CONTENDED":
+                # Another live holder owns the lock file regardless of whether we created it.
+                # Never unlink; close and retry until deadline.
+                try:
+                    close_fn(fd)
+                except OSError:
+                    pass
+                if time.monotonic() < deadline:
+                    time.sleep(0.005)
+                    continue
+                return None
             if created:
                 _cleanup_failed_create(lock_str, fd, locked=False)
                 return None
@@ -624,9 +643,6 @@ def _acquire_diag_lock(lock_path):
                 close_fn(fd)
             except OSError:
                 pass
-            if lock_state == "CONTENDED" and time.monotonic() < deadline:
-                time.sleep(0.005)
-                continue
             return None
 
         # Re-verify path still points to the exact same inode after acquiring the OS lock

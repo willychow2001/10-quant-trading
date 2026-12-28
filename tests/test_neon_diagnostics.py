@@ -830,6 +830,187 @@ def test_p3_a_hardlinked_stale_lock_protected(tmp_path, monkeypatch):
     assert victim.read_text(encoding="utf-8") == "DO_NOT_DELETE"
 
 
+def test_p2_creator_contended_retries_and_upgrades_final_windows(tmp_path, monkeypatch):
+    p = tmp_path / "seat.db.neon-diag-k1.json"
+    lock_p = p.with_name(f".{p.name}.lock")
+    a_created = threading.Event()
+    b_locked = threading.Event()
+    a_saw_contended = threading.Event()
+    real_open = os.open
+    real_try = n._try_lock_fd
+    outcomes = {}
+
+    def hooked_open(path, flags, *a):
+        fd = real_open(path, flags, *a)
+        if Path(path) == lock_p and (flags & os.O_EXCL) and threading.current_thread().name == "A_final":
+            a_created.set()
+            b_locked.wait(timeout=3)
+        return fd
+
+    def hooked_try_lock(fd):
+        res = real_try(fd)
+        if threading.current_thread().name == "B_in_progress" and res == "OK":
+            b_locked.set()
+            a_saw_contended.wait(timeout=3)
+        elif threading.current_thread().name == "A_final" and res == "CONTENDED":
+            a_saw_contended.set()
+        return res
+
+    monkeypatch.setattr(n, "os", SimpleNamespace(
+        environ={}, open=hooked_open, fdopen=os.fdopen, fsync=os.fsync, replace=os.replace,
+        lstat=os.lstat, fstat=os.fstat, unlink=os.unlink, close=os.close,
+        O_WRONLY=os.O_WRONLY, O_CREAT=os.O_CREAT, O_EXCL=os.O_EXCL,
+        O_RDONLY=os.O_RDONLY, O_BINARY=getattr(os, "O_BINARY", 0),
+    ))
+    monkeypatch.setattr(n, "_try_lock_fd", hooked_try_lock)
+
+    ta = threading.Thread(
+        target=lambda: outcomes.__setitem__("A", n._write_diag(p, _diag_record(phase="FINAL", http_status=503))),
+        name="A_final",
+    )
+    tb = threading.Thread(
+        target=lambda: (a_created.wait(timeout=3), outcomes.__setitem__("B", n._write_diag(p, _diag_record(phase="IN_PROGRESS")))),
+        name="B_in_progress",
+    )
+    ta.start()
+    tb.start()
+    ta.join(10)
+    tb.join(10)
+
+    assert a_saw_contended.is_set() is True
+    assert outcomes["B"] is True
+    assert outcomes["A"] is True
+    disk = n.read_diag(p, expected_identity="id")
+    assert disk["phase"] == "FINAL"
+    assert disk["http_status"] == 503
+    assert not list(tmp_path.glob(".*.tmp"))
+    assert not list(tmp_path.glob(".*.lock"))
+
+
+def test_p2_posix_creator_contended_and_unlocked_cleanup_never_unlinks(tmp_path, monkeypatch):
+    import errno as _errno
+
+    p = tmp_path / "seat.db.neon-diag-k2.json"
+    lock_p = p.with_name(f".{p.name}.lock")
+    flock_mu = threading.Lock()
+    inode_owner = {}
+    inode_thread = {}
+    fd_inode = {}
+
+    class PosixFcntl:
+        LOCK_EX = 2
+        LOCK_NB = 4
+        LOCK_UN = 8
+
+        @staticmethod
+        def flock(fd, op):
+            with flock_mu:
+                if op & PosixFcntl.LOCK_UN:
+                    key = fd_inode.pop(fd, None)
+                    if key is not None and inode_owner.get(key) == fd:
+                        del inode_owner[key]
+                        inode_thread.pop(key, None)
+                    return
+                st = os.fstat(fd)
+                key = (st.st_dev, st.st_ino)
+                cur = inode_owner.get(key)
+                if cur is not None and cur != fd:
+                    raise OSError(_errno.EAGAIN, "Resource temporarily unavailable")
+                inode_owner[key] = fd
+                inode_thread[key] = threading.current_thread().name
+                fd_inode[fd] = key
+
+    a_created = threading.Event()
+    b_in_cs = threading.Event()
+    a_saw_contended = threading.Event()
+    a_unlinked_active = [False]
+    real_open = os.open
+    real_replace = os.replace
+    real_unlink = os.unlink
+    real_try = n._try_lock_fd
+    outcomes = {}
+
+    def hooked_open(path, flags, *a):
+        fd = real_open(path, flags, *a)
+        if Path(path) == lock_p and (flags & os.O_EXCL) and threading.current_thread().name == "A_creator":
+            a_created.set()
+            b_in_cs.wait(timeout=3)
+        return fd
+
+    def hooked_try_lock(fd):
+        res = real_try(fd)
+        if threading.current_thread().name == "A_creator" and res == "CONTENDED":
+            a_saw_contended.set()
+        return res
+
+    def hooked_replace(src, dst):
+        if Path(dst) == p and threading.current_thread().name == "B_holder":
+            b_in_cs.set()
+            a_saw_contended.wait(timeout=3)
+            time.sleep(0.03)
+        return real_replace(src, dst)
+
+    def hooked_unlink(path):
+        if Path(path) == lock_p and threading.current_thread().name == "A_creator":
+            with flock_mu:
+                st = os.lstat(path)
+                key = (st.st_dev, st.st_ino)
+                if key in inode_owner and inode_thread.get(key) != "A_creator":
+                    a_unlinked_active[0] = True
+        return real_unlink(path)
+
+    monkeypatch.setattr(n, "_msvcrt", None)
+    monkeypatch.setattr(n, "_fcntl", PosixFcntl)
+    monkeypatch.setattr(n, "os", SimpleNamespace(
+        environ={}, open=hooked_open, fdopen=os.fdopen, fsync=os.fsync, replace=hooked_replace,
+        lstat=os.lstat, fstat=os.fstat, unlink=hooked_unlink, close=os.close,
+        O_WRONLY=os.O_WRONLY, O_CREAT=os.O_CREAT, O_EXCL=os.O_EXCL,
+        O_RDONLY=os.O_RDONLY, O_BINARY=getattr(os, "O_BINARY", 0),
+    ))
+    monkeypatch.setattr(n, "_try_lock_fd", hooked_try_lock)
+
+    ta = threading.Thread(
+        target=lambda: outcomes.__setitem__("A", n._write_diag(p, _diag_record(http_status=500))),
+        name="A_creator",
+    )
+    tb = threading.Thread(
+        target=lambda: (a_created.wait(timeout=3), outcomes.__setitem__("B", n._write_diag(p, _diag_record(http_status=503)))),
+        name="B_holder",
+    )
+    ta.start()
+    tb.start()
+    ta.join(10)
+    tb.join(10)
+
+    assert a_saw_contended.is_set() is True
+    assert a_unlinked_active[0] is False
+    assert outcomes["B"] is True
+    assert outcomes["A"] is False
+    disk = n.read_diag(p, expected_identity="id")
+    assert disk["phase"] == "FINAL"
+    assert disk["http_status"] == 503
+    assert not list(tmp_path.glob(".*.tmp"))
+    # On Windows NTFS, the simulated POSIX unlink-before-close is blocked by WinError 32,
+    # leaving the harmless 0-byte .lock file; verify the next real writer recovers it cleanly.
+    if os.name != "nt":
+        assert not list(tmp_path.glob(".*.lock"))
+
+    # Direct simulation: POSIX _cleanup_failed_create with locked=False must never unlink.
+    p_fstat = tmp_path / "seat.db.neon-diag-posix-fstat.json"
+    lock_fstat = p_fstat.with_name(f".{p_fstat.name}.lock")
+    unlinked = []
+    monkeypatch.setattr(n, "os", SimpleNamespace(
+        environ={}, open=os.open, fdopen=os.fdopen, fsync=os.fsync, replace=os.replace,
+        lstat=os.lstat, fstat=lambda fd: (_ for _ in ()).throw(OSError("fstat fail")),
+        unlink=lambda path: unlinked.append(path), close=os.close,
+        O_WRONLY=os.O_WRONLY, O_CREAT=os.O_CREAT, O_EXCL=os.O_EXCL,
+        O_RDONLY=os.O_RDONLY, O_BINARY=getattr(os, "O_BINARY", 0),
+    ))
+    assert n._write_diag(p_fstat, _diag_record(http_status=503)) is False
+    assert unlinked == []
+    assert lock_fstat.exists()
+
+
 def test_p1_2_diag_failures_never_mask_authoritative_states(env, monkeypatch):
     store, _ = env
     # Case 1: SEALED_AWAITING_INVOICE not masked when finalize() clock fails

@@ -190,3 +190,10 @@ $env:PYTHONTZPATH='C:/Users/VisMed/miniconda3/pkgs/tzdata-2025b-h04d1e81_0/share
 - 歷史 `input_inventory` SHA-256：**33/33 一致**。
 - 單次乾淨全套回歸：**578 passed in 83.36s**（0 failed, 0 errors；含新增硬崩潰復原、多執行緒與 4 程序併發過期鎖復原、鎖不可用/異常 fail-closed、`fstat` 失敗無孤兒鎖、硬連結過期鎖保護與雙層 `..` junction 測試，共 188 項 Neon 測試；未修改任何 timeout）。
 - 重跑 Neon 再驗對抗腳本副本（`R1`–`R6`）：`r1a_6proc_race` `final_wins=1` 零殘留；`r1c_stale_lock_toctou` `both_succeeded_overwrote_final=false` 零覆寫；`r1d_fstat_fail_orphan_lock` `orphaned_lock_left_behind=false`；`r1e` `read_ok=79, read_none=0`；`R2` `17/17` 拒收；`R3` `single_dot_rejected=true, double_dot_rejected=true` 且硬連結/ADS/裝置路徑全擋；`R4`–`R6` 全數通過。待原獨立 Neon 覆核。
+
+### `CONTENDED` 建鎖者重試與 POSIX 無鎖禁刪修正（基線 `f0426d9`，2026-12-28）
+
+針對獨立 Neon 再覆核發現之 P2（`K1`/`K2`）最小修補：
+- `_acquire_diag_lock` 於 `_try_lock_fd(fd)` 回傳 `"CONTENDED"` 時，無論 `created` 為 `True` 或 `False`，皆禁止呼叫 `_cleanup_failed_create`；一律關閉 `fd` 並於 `deadline` 內重試，避免 Windows 建鎖者丟失 `FINAL` 與 POSIX 刪除活躍持有者鎖檔。
+- `_cleanup_failed_create` 於 POSIX（`_msvcrt is None`）且 `locked=False` 時絕不無鎖呼叫 `unlink`（僅關閉 `fd`；真正孤兒鎖檔由下一位寫入者取得 `flock` 後於持鎖期間安全回收）。
+- 非阻擋觀察（P3-1）：Windows 極端多執行緒高頻讀取風暴下，`os.replace` 可能因 NTFS 共享衝突回傳 `PermissionError` 而安全 fail-closed（`store.last_diag` 保留完整、不遮蔽權威狀態、零殘留）。未擴充重試範圍。

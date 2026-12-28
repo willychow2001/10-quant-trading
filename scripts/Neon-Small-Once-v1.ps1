@@ -1,6 +1,7 @@
-﻿# Only for the original Windows host and worktree. OFFLINE ONLY on other devices.
-# DO NOT RUN before independent Neon review PASS and separate explicit live authorization.
-# Never retries, never calls activate_once(), never resets/releases old e581 UNKNOWN (4730112).
+﻿# BLOCKED OFFLINE PROTOTYPE ONLY. Do NOT copy to other devices (OFFLINE ONLY elsewhere).
+# Unproven token bound fails closed before key load, prompt, reserve(), and dispatch().
+# 64,512 micro-USD is a hypothetical estimate only, NOT a guaranteed cash bound or live approval.
+# Never retries, never calls activate_once(), never reconciles/resets/releases old e581 UNKNOWN (4730112).
 $entered=$false
 $result='STOP'
 try {
@@ -10,11 +11,20 @@ Remove-Item Env:GEMINI_API_KEY -ErrorAction SilentlyContinue
 $OutputEncoding=[Text.Encoding]::ASCII
 $root='C:/Users/VisMed/orca/workspaces/十席量化模擬交易台/chiton'
 $py='C:/Users/VisMed/orca/workspaces/十席量化模擬交易台/chiton/.venv/Scripts/python.exe'
-$codeHead='146d34b706f1e4cd21ba3296026bd39ff96a8d04'
+$codeHead='f5792eaeacf72113ce42247e4d1bae82231aef5c'
 $seatId='neon-synthetic-small-01'
+$blockedEnvVars=@(
+  'PYTHONPATH','PYTHONHOME','PYTHONSTARTUP','PYTHONUSERBASE','PYTHONINSPECT',
+  'SSLKEYLOGFILE','SSL_CERT_FILE','SSL_CERT_DIR',
+  'REQUESTS_CA_BUNDLE','CURL_CA_BUNDLE','NODE_EXTRA_CA_CERTS',
+  'HTTPS_PROXY','HTTP_PROXY','ALL_PROXY','NO_PROXY',
+  'https_proxy','http_proxy','all_proxy','no_proxy'
+)
 function Assert-TrialContext {
   if ((Get-Item -Force -LiteralPath "$root/.git").CreationTimeUtc.Ticks -ne 639330056787145438) {throw 'worktree mismatch'}
-  if ($env:PYTHONPATH -or $env:PYTHONHOME -or $env:SSLKEYLOGFILE) {throw 'env override'}
+  foreach ($v in $blockedEnvVars) {
+    if ([Environment]::GetEnvironmentVariable($v)) {throw 'unsafe env override'}
+  }
 }
 $code=@'
 import sys, os, re, uuid, json
@@ -22,23 +32,34 @@ from pathlib import Path
 from datetime import datetime, timezone, timedelta
 def require(ok):
     if not ok: raise ValueError()
+def _classify_post(status, used_before, used_after, diag_summary):
+    if status in ('SEALED_AWAITING_INVOICE','BREACH'):
+        return 1
+    transport=diag_summary.get('transport') if isinstance(diag_summary,dict) else None
+    if transport=='RESPONSE_RECEIVED':
+        return 1
+    if used_after!=used_before or transport=='UNKNOWN_0_OR_1':
+        return 'UNKNOWN_0_OR_1'
+    if status in ('BLOCKED','BLOCKED_TOKEN_BOUND_UNPROVEN','ALREADY_STARTED_OR_EXPIRED') and transport in (None,'NOT_SENT'):
+        return 0
+    return 'UNKNOWN_0_OR_1'
 def run():
     global stage
     require(sys.version_info[:3]==(3,13,14))
     root=Path.cwd()
     require(root==Path(sys.argv[-1]))
     import subprocess, types, hashlib
-    code_head='146d34b706f1e4cd21ba3296026bd39ff96a8d04'
+    code_head='f5792eaeacf72113ce42247e4d1bae82231aef5c'
     branch='feat/gate-d-neon-small-budget'
     pins={
         '__init__.py': '15b80becb3cdd283288243a6597f0c4ba04801abc41911b1c192688c6bbcf677',
         'research/__init__.py': 'caf45ab58a535104c9af92ce4e48c9b0fd047fd21cb3513963efdcc73cd35b9a',
         'research/common.py': 'b03d8553063c6718bf6677e66f27b6b93db5fb2f601f0201e32402f965c9e7b6',
         'subscription.py': '838c2492cbf852644dc14c9d2901a2cb77c167ce24b0f5390f42927ade061fb6',
-        'neon_budget.py': '40637c63fe2f6fecc181a389e6ab94b47fe98e7b3e6bc532f15f2e50f61d0f16',
-        'neon.py': 'db3935b75e803bed16ac2da744daa3692af5d70ea9df53780f7657941367e2c5',
+        'neon_budget.py': '2d0bb9f2685056c3165396aaa5b854dbf6f0b3bb9c43c1797e2774faea7ddbb1',
+        'neon.py': '8bfe6393f21249b348cfa3ba869b06d43a5191e97a2928ac7b02ae40b254ad0f',
         'neon-v1.json': 'e1be352a9c976f9b016d2c25d050c1d9ee1e8426da825fe3bdb9683b6be4fe90',
-        'neon-small-v1.json': '509b1e9531c11d3aa54b1d5828795b0f9873eafa6c2e936f7de771977818caaa',
+        'neon-small-v1.json': 'e6557dcba7dec9b38721b5c5f7dc01901a568853c77141479b2750a974d2ca0c',
     }
     def git(*args):
         env={k:os.environ[k] for k in ('SYSTEMROOT','WINDIR','TEMP','TMP','PATH','USERPROFILE') if k in os.environ}
@@ -102,6 +123,10 @@ def run():
     from tenseat.research.common import digest, canonical
     from tenseat.subscription import Adapter
     require(Path(b.__file__).resolve()==root/'tenseat/neon_budget.py')
+    stage='env-check'
+    b.assert_safe_env_overrides()
+    stage='runtime-namespace'
+    ns_info=b.require_expected_msix_namespace()
     run_id='gate-d-owner-20261223'
     old_seat='neon-synthetic-01'
     seat='neon-synthetic-small-01'
@@ -111,13 +136,19 @@ def run():
     require(b.SMALL_HOLD<=b.SMALL_TARGET_CEILING==100000)
     require(b.LEDGER==Path('C:/Users/VisMed/.tenseat-neon-v1.sqlite'))
     require(b.ANCHOR==Path('C:/Users/VisMed/AppData/Local/tenseat-neon-activation-v1.sqlite'))
+    stage='path-safety'
+    for p in (b.LEDGER,b.ANCHOR,out,out.parent):
+        require(not b._has_link_component(p))
     require(not any(x.name.casefold().startswith(out.name.casefold()) for x in out.parent.iterdir()))
+    stage='price-check'
     b.verify_price('neon-standard-20261223-v1')
-    b.verify_small_price('neon-small-20261228-v1')
+    small_spec=b.verify_small_price('neon-small-20261228-v1')
     b.validate_small_identity(seat)
-    # Require EXISTING valid authority with old e581 UNKNOWN still held at 4730112.
+    # P0 HARD FAIL-CLOSED: Unproven token bound blocks BOTH check and send before key/prompt/reserve/POST.
+    stage='token-bound-unproven'
+    b.require_small_token_bound_proof(small_spec)
     pre=b.small_preflight_existing(prior,old_identity=old_seat,new_identity=seat)
-    require(pre['used']==4740112 and pre['remaining']==259888 and not pre['stopped'])
+    require(pre['used']==4740112 and pre['remaining']==259888 and not pre['stopped'] and pre['attempts_count']==1)
     nonce=str(uuid.uuid4())
     deadline=(datetime.now(timezone.utc)+timedelta(hours=1)).isoformat()
     def freeze(s):
@@ -131,11 +162,15 @@ def run():
         return
     require(sys.argv[1]=='send' and sys.argv[2]=='SMALL 64512')
     require(sys.argv[3]==code_head)
+    stage='env-check'
+    b.assert_safe_env_overrides()
+    key_source='ENV' if os.environ.get('GEMINI_API_KEY') else 'DOTENV'
     key=os.environ.get('GEMINI_API_KEY') or read_local_key()
     require(re.fullmatch('[A-Za-z0-9._-]{20,256}',key) and key.encode() not in wire)
     os.environ['GEMINI_API_KEY']=key
     try:
         stage='evidence'
+        require(not b._has_link_component(out) and not b._has_link_component(out.parent))
         out.mkdir()
         def save(name,obj):
             with (out/name).open('x',encoding='utf8') as f:
@@ -147,6 +182,7 @@ def run():
             envelope=b.SMALL_ENVELOPE,utc=n.now(),code_head=code_head,runner_head=head_now,
             source_sha256=pins,price=b.VERSION,pin=b.PIN,
             small_price=b.SMALL_VERSION,small_pin=b.SMALL_PIN,
+            key_source=key_source,runtime_namespace=ns_info,
             authority='Original Windows host only. Separate explicit live authorization required.',
             prior_unknown_hold_micro_usd=b.HOLD,prior_micro_usd=prior,
             used_before=pre['used'],remaining_before=pre['remaining'],
@@ -156,7 +192,7 @@ def run():
             max_input_tokens=b.SMALL_INPUT,max_output_tokens=b.SMALL_OUTPUT,
             buffer_ratio='2/1',
             request_hash=digest(bundles['gemini']),wire_hash=digest(wire),
-            attestation='No vendor proof of offline token bound. Live preflight verified pricing, tax/FX/rounding/minimums/topups, shared spend, and no account-wide cap guarantee.')
+            attestation='Hypothetical estimate only; no guaranteed cash bound or vendor proof.')
         save('audit.json',audit)
         audit_hash=digest((out/'audit.json').read_bytes())
         require(audit_hash==digest(audit))
@@ -165,9 +201,12 @@ def run():
         fake=dict(request_hash=digest(bundles['gpt']),nonce=nonce,output=dict(status='COMPLETE',claims=[]))
         save('fake-gpt.json',fake)
         stage='preflight-recheck'
+        b.assert_safe_env_overrides()
         head_recheck, files_recheck = validate()
         require(head_recheck==head_now and files_recheck==files)
-        b.small_preflight_existing(prior,old_identity=old_seat,new_identity=seat)
+        b.require_small_token_bound_proof(small_spec)
+        pre2=b.small_preflight_existing(prior,old_identity=old_seat,new_identity=seat)
+        require(pre2['attempts_count']==1)
         before=b.report()
         require(before['used']==pre['used'] and not before['stopped'])
         save('before.json',before)
@@ -189,14 +228,14 @@ def run():
                 'phase','outcome','stage','error','transport',
                 'http_version','http_status','usage_state','elapsed_ms','truncated')
                 if k in diag_obj}
+        post_val=_classify_post(status,before['used'],after['used'],diag_summary)
         summary=dict(identity=seat,run=run_id,code_head=code_head,runner_head=head_now,
             envelope=b.SMALL_ENVELOPE,attempt_kind='SEPARATELY_AUTHORIZED_SECOND_ATTEMPT',
             status=status,used_before=before['used'],used_after=after['used'],
             remaining=after['remaining'],stopped=after['stopped'],
             prior_unknown_hold=b.HOLD,small_hold=b.SMALL_HOLD,
             actual_cash=None,gpt='FAKE_RECORDED_NO_PROVIDER',audit_sha256=audit_hash,
-            diag=diag_summary,
-            post=1 if status in ('SEALED_AWAITING_INVOICE','BREACH') else (0 if status in ('BLOCKED','BLOCKED_OR_UNKNOWN','ALREADY_STARTED_OR_EXPIRED') else 'UNKNOWN_0_OR_1'))
+            key_source=key_source,runtime_namespace=ns_info,diag=diag_summary,post=post_val)
         if status=='SEALED_AWAITING_INVOICE':
             stage='post-sent-reveal'
             matched=[a for a in after['attempts'] if a['id']==digest(seat)]
@@ -230,12 +269,13 @@ Push-Location -LiteralPath $root
   $entered=$true
   Assert-TrialContext
   $pre=$code | & $py -I -B -S - check $root 2>$null
-  if ($LASTEXITCODE -ne 0 -or $pre -cne 'PREFLIGHT_OK POST=0 ENVELOPE=small-v1 HOLD=64512') {throw 'preflight failed'}
-  Write-Host '僅限原機 Windows。其他裝置一律 OFFLINE ONLY。未獲獨立覆核 PASS 與另行實盤核准前禁止繼續。'
+  if ($LASTEXITCODE -ne 0 -or $pre -cne 'PREFLIGHT_OK POST=0 ENVELOPE=small-v1 HOLD=64512') {
+    if (($pre -is [string]) -and ($pre -cmatch '\ASTOP [a-z0-9_-]{1,32} NO RETRY\z')) {$result=$pre}
+    throw 'preflight blocked'
+  }
+  Write-Host 'BLOCKED 離線原型：僅在未來另案核准且完成 token 上界證據修正後才可能使用。'
   Write-Host '既有 e581 UNKNOWN 維持全額鎖定 4,730,112 微美元 (+ prior 10,000 = 4,740,112，剩餘 259,888)。'
-  Write-Host '本次為另案核准之第二次試跑 (neon-synthetic-small-01)，非重試 neon-synthetic-01，絕不呼叫 activate_once。'
-  Write-Host '小額上限 64,512 微美元 (USD 0.064512)：8,192 in / 512 out / 2x 緩衝；非供應商 token 數學保證。'
-  Write-Host '請先人工核實最新價格 (3/15)、稅/匯/進位/最低收費/自動增值與跨裝置共用消費（本機無全帳戶封頂保證）。'
+  Write-Host '64,512 微美元僅為假設性估算，非保證現金上界或實盤核准。'
   $answer=Read-Host '僅在全部核實且明確授權本次單次試跑時輸入 SMALL 64512（否則直接按 Enter 停止）'
   if ($answer -cne 'SMALL 64512') {throw 'not confirmed'}
   Assert-TrialContext
@@ -244,9 +284,11 @@ Push-Location -LiteralPath $root
   if (($LASTEXITCODE -in 0,2) -and ($reply -is [string]) -and $reply.Length -le 4096 -and $reply.StartsWith('{')) {
     $parsed=$reply | ConvertFrom-Json
     if ($parsed.identity -ceq $seatId -and $parsed.code_head -ceq $codeHead -and $parsed.envelope -ceq 'small-v1') {$result=$reply}
+  } elseif (($reply -is [string]) -and ($reply -cmatch '\ASTOP [a-z0-9_-]{1,32} NO RETRY\z')) {
+    $result=$reply
   }
 } catch {
-  $result='STOP'
+  if ($result -cnotmatch '\ASTOP [a-z0-9_-]{1,32} NO RETRY\z') {$result='STOP'}
 } finally {
   $held=$null
   Remove-Item Env:GEMINI_API_KEY -ErrorAction SilentlyContinue

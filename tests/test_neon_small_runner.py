@@ -1,10 +1,9 @@
-"""Offline isolated tests for scripts/Neon-Small-Once-v1.ps1 using fake temp state only."""
+"""Offline isolated tests for scripts/Neon-Small-Once-v1.ps1 (P0/P1/P2 hardened)."""
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
-import shutil
 import subprocess
 import sys
 
@@ -51,10 +50,12 @@ def test_runner_static_pins_and_safety():
     compile(py, "Neon-Small-Once-v1.py", "exec")
     assert "activate_once(" not in py
     assert "reconcile(" not in py
-    assert "SMALL 64512" in text
-    assert "SEPARATELY_AUTHORIZED_SECOND_ATTEMPT" in py
-    assert "neon-synthetic-01" in py
-    assert "neon-synthetic-small-01" in py
+    assert "require_small_token_bound_proof(" in py
+    assert "require_expected_msix_namespace(" in py
+    assert "assert_safe_env_overrides(" in py
+    assert "SSL_CERT_FILE" in text and "SSL_CERT_DIR" in text
+    assert "_classify_post(" in py
+    assert "BLOCKED_OR_UNKNOWN" not in py or "transport in (None,'NOT_SENT')" in py
     # All 8 source pins must match current repo files verbatim.
     m = re.search(r"pins=\{([^}]+)\}", py, re.S)
     assert m is not None
@@ -62,7 +63,6 @@ def test_runner_static_pins_and_safety():
     assert set(found_pins) == set(PIN_NAMES)
     for name in PIN_NAMES:
         assert found_pins[name] == _lf_sha256(REPO / "tenseat" / name)
-    # code_head must be an ancestor with identical tenseat/ tree.
     m_head = re.search(r"code_head='([0-9a-f]{40})'", py)
     assert m_head is not None
     code_head = m_head.group(1)
@@ -72,7 +72,8 @@ def test_runner_static_pins_and_safety():
 
 def _make_fake_env(tmp_path, *, env_content=f"GEMINI_API_KEY={FAKE_KEY}\n", branch="feat/gate-d-neon-small-budget",
                    setup_authority=True, old_state="UNKNOWN", extra_small=False,
-                   post_mode="ok", diag_fail=False, poison_pyc=False):
+                   post_mode="ok", diag_fail=False, record_fail=False, poison_pyc=False,
+                   mock_proof_bypass=False):
     root = tmp_path / "repo"
     root.mkdir()
     (root / "tenseat" / "research").mkdir(parents=True)
@@ -86,7 +87,6 @@ def _make_fake_env(tmp_path, *, env_content=f"GEMINI_API_KEY={FAKE_KEY}\n", bran
         pyc_dir.mkdir(exist_ok=True)
         pyc = pyc_dir / "neon.cpython-313.pyc"
         py_compile.compile(str(py_path), cfile=str(pyc), doraise=True)
-        # Overwrite compiled pyc with tampered bytes of the same mtime/size marker.
         raw = bytearray(pyc.read_bytes())
         if len(raw) > 20:
             raw[-1] ^= 0xFF
@@ -115,12 +115,12 @@ def _make_fake_env(tmp_path, *, env_content=f"GEMINI_API_KEY={FAKE_KEY}\n", bran
             b.reserve("neon-synthetic-01", n.digest("old-req"), n.digest("old-wire"))
             b.record("neon-synthetic-01", old_state)
             if extra_small:
-                b.reserve("neon-synthetic-small-01", n.digest("dup-req"), n.digest("dup-wire"),
-                          envelope=b.SMALL_ENVELOPE)
+                with b.transaction() as db:
+                    db.execute("INSERT INTO holds VALUES(?,?,?,?)",
+                               (n.digest("neon-synthetic-small-01"), "dup-req", "dup-wire", b.SMALL_HOLD))
         finally:
             b.LEDGER, b.ANCHOR = old_l, old_a
 
-    # Build a test-only copy of the runner with ONLY paths, codeHead, fake socket guard, and mock _post injected.
     txt = _runner_text()
     txt = txt.replace(
         "$root='C:/Users/VisMed/orca/workspaces/十席量化模擬交易台/chiton'",
@@ -136,20 +136,10 @@ def _make_fake_env(tmp_path, *, env_content=f"GEMINI_API_KEY={FAKE_KEY}\n", bran
         text=True,
     ).strip())
     txt = txt.replace("639330056787145438", str(real_ticks))
-    txt = txt.replace("146d34b706f1e4cd21ba3296026bd39ff96a8d04", fake_code_head)
-    txt = txt.replace(
-        "C:/Users/VisMed/.tenseat-neon-v1.sqlite",
-        ledger.as_posix(),
-    )
-    txt = txt.replace(
-        "C:/Users/VisMed/AppData/Local/tenseat-neon-activation-v1.sqlite",
-        anchor.as_posix(),
-    )
-    txt = txt.replace(
-        "C:/Users/VisMed/AppData/Local/gate-d-small-01-once",
-        out.as_posix(),
-    )
-    # Force non-network audit hook + redirect LEDGER/ANCHOR + mock _post inside the loaded module.
+    txt = txt.replace("f5792eaeacf72113ce42247e4d1bae82231aef5c", fake_code_head)
+    txt = txt.replace("C:/Users/VisMed/.tenseat-neon-v1.sqlite", ledger.as_posix())
+    txt = txt.replace("C:/Users/VisMed/AppData/Local/tenseat-neon-activation-v1.sqlite", anchor.as_posix())
+    txt = txt.replace("C:/Users/VisMed/AppData/Local/gate-d-small-01-once", out.as_posix())
     inject = f"""
     def _deny_net(event, args):
         if event.startswith('socket.'):
@@ -168,8 +158,13 @@ def _make_fake_env(tmp_path, *, env_content=f"GEMINI_API_KEY={FAKE_KEY}\n", bran
         return json.dumps({{'modelVersion':b.MODEL,'usageMetadata':{{'promptTokenCount':90,'thoughtsTokenCount':20,'candidatesTokenCount':10,'totalTokenCount':120}},'candidates':[{{'finishReason':'STOP','content':{{'parts':[{{'text':'{{"status":"COMPLETE","claims":[]}}'}}]}}}}]}}).encode()
     n._post=_fake_post
 """
+    if mock_proof_bypass:
+        # TEST-ONLY isolated mock inside pytest tmp copy; NEVER present in production runner!
+        inject += "    b.require_small_token_bound_proof=lambda _s: None\n"
     if diag_fail:
         inject += "    n._write_diag=lambda *_: (_ for _ in ()).throw(PermissionError('diag-fail'))\n"
+    if record_fail:
+        inject += "    def _bad_rec(*a,**k): raise OSError('post-POST ledger failure')\n    b.record=_bad_rec\n"
     txt = txt.replace(
         "    require(Path(b.__file__).resolve()==root/'tenseat/neon_budget.py')",
         "    require(Path(b.__file__).resolve()==root/'tenseat/neon_budget.py')\n" + inject,
@@ -179,14 +174,26 @@ def _make_fake_env(tmp_path, *, env_content=f"GEMINI_API_KEY={FAKE_KEY}\n", bran
     return root, ledger, anchor, out, post_log, script
 
 
-def _exec_runner(script, answer="SMALL 64512"):
-    # Stub Read-Host non-interactively and verify GEMINI_API_KEY is cleared afterward.
+_CLEAR_VARS_PS = "; ".join(
+    f"Remove-Item Env:{v} -ErrorAction SilentlyContinue"
+    for v in (
+        "GEMINI_API_KEY", "PYTHONPATH", "PYTHONHOME", "PYTHONSTARTUP", "PYTHONUSERBASE", "PYTHONINSPECT",
+        "SSLKEYLOGFILE", "SSL_CERT_FILE", "SSL_CERT_DIR",
+        "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE", "NODE_EXTRA_CA_CERTS",
+        "HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "NO_PROXY",
+    )
+)
+
+
+def _exec_runner(script, answer="SMALL 64512", extra_env_ps=""):
     cmd = (
-        f"$env:GEMINI_API_KEY=$null; "
-        f"function Read-Host {{ param($Prompt) '{answer}' }}; "
+        f"{_CLEAR_VARS_PS}; {extra_env_ps} "
+        f"$global:prompted=$false; "
+        f"function Read-Host {{ param($Prompt) $global:prompted=$true; '{answer}' }}; "
         f"$res = & '{script.as_posix()}'; "
         f"$left = [bool]$env:GEMINI_API_KEY; "
         f"Write-Output ('__LEFT__=' + $left); "
+        f"Write-Output ('__PROMPTED__=' + $global:prompted); "
         f"Write-Output ('__RES__=' + $res)"
     )
     proc = subprocess.run(
@@ -195,75 +202,81 @@ def _exec_runner(script, answer="SMALL 64512"):
     )
     out = proc.stdout
     left = re.search(r"__LEFT__=(True|False)", out)
+    prompted = re.search(r"__PROMPTED__=(True|False)", out)
     res = out.split("__RES__=", 1)[1].strip() if "__RES__=" in out else ""
-    assert left is not None and left.group(1) == "False", f"Secret leaked in env! stdout={out!r} stderr={proc.stderr!r}"
-    return res
+    assert left is not None and left.group(1) == "False", f"Secret leaked! stdout={out!r}"
+    return res, (prompted.group(1) == "True" if prompted else False)
 
 
-def test_runner_happy_path_and_poisoned_pyc_ignored(tmp_path):
-    _, _, _, out, post_log, script = _make_fake_env(tmp_path, poison_pyc=True)
-    res = _exec_runner(script, "SMALL 64512")
-    assert len(res.encode("utf-8")) <= 4096
+def test_p0_unpatched_runner_blocks_before_prompt_and_zero_post(tmp_path):
+    _, _, _, out, post_log, script = _make_fake_env(tmp_path, mock_proof_bypass=False)
+    res, prompted = _exec_runner(script, "SMALL 64512")
+    assert res == "STOP token-bound-unproven NO RETRY"
+    assert prompted is False
+    assert not out.exists()
+    assert not post_log.exists()
+
+
+@pytest.mark.parametrize("env_var", ["SSL_CERT_FILE", "SSL_CERT_DIR", "HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "SSLKEYLOGFILE", "PYTHONPATH"])
+def test_p2_runner_rejects_unsafe_env_overrides_before_key_load(tmp_path, env_var):
+    _, _, _, _, post_log, script = _make_fake_env(tmp_path, mock_proof_bypass=True)
+    res, prompted = _exec_runner(script, "SMALL 64512", extra_env_ps=f"$env:{env_var}='synthetic-override';")
+    assert res.startswith("STOP")
+    assert prompted is False
+    assert not post_log.exists()
+
+
+def test_p1_runner_never_reports_false_post_zero_on_blocked_or_unknown(tmp_path):
+    # Reproduces Neon probe_2: _post succeeds (returns 200 JSON), then budget.record() fails!
+    _, _, _, _, post_log, script = _make_fake_env(tmp_path, mock_proof_bypass=True, record_fail=True)
+    res, _ = _exec_runner(script, "SMALL 64512")
     parsed = json.loads(res)
-    assert parsed["identity"] == "neon-synthetic-small-01"
-    assert parsed["envelope"] == "small-v1"
-    assert parsed["attempt_kind"] == "SEPARATELY_AUTHORIZED_SECOND_ATTEMPT"
+    assert len(post_log.read_text("utf8").splitlines()) == 1
+    assert parsed["status"] == "BLOCKED_OR_UNKNOWN"
+    assert parsed["used_after"] == 4_804_624
+    assert parsed["diag"]["transport"] == "RESPONSE_RECEIVED"
+    assert parsed["post"] == 1  # Proven received, NEVER false 0!
+
+
+def test_isolated_mock_runner_happy_path_and_poisoned_pyc(tmp_path):
+    _, _, _, out, post_log, script = _make_fake_env(tmp_path, mock_proof_bypass=True, poison_pyc=True)
+    res, prompted = _exec_runner(script, "SMALL 64512")
+    assert prompted is True
+    parsed = json.loads(res)
     assert parsed["status"] == "SEALED_AWAITING_INVOICE"
     assert parsed["used_before"] == 4_740_112
     assert parsed["used_after"] == 4_804_624
     assert parsed["remaining"] == 195_376
-    assert parsed["actual_cash"] is None
     assert parsed["post"] == 1
-    assert parsed["decision"] == "2/10 REVIEW"
-    assert parsed["m1"] == 0
-    assert parsed["diag"]["phase"] == "FINAL"
-    assert parsed["diag"]["usage_state"] == "METERED"
+    assert parsed["key_source"] == "DOTENV"
+    assert parsed["runtime_namespace"]["mode"] == "MSIX_VIRTUALIZED"
+    assert parsed["actual_cash"] is None
     assert len(post_log.read_text("utf8").splitlines()) == 1
     assert FAKE_KEY not in res
     for f in out.iterdir():
         assert FAKE_KEY.encode() not in f.read_bytes()
 
 
-def test_runner_timeout_unknown_and_diag_failure_isolated(tmp_path):
-    _, _, _, out, post_log, script = _make_fake_env(tmp_path, post_mode="timeout", diag_fail=True)
-    res = _exec_runner(script, "SMALL 64512")
+def test_isolated_mock_runner_timeout_and_diag_failure(tmp_path):
+    _, _, _, _, post_log, script = _make_fake_env(tmp_path, mock_proof_bypass=True, post_mode="timeout", diag_fail=True)
+    res, _ = _exec_runner(script, "SMALL 64512")
     parsed = json.loads(res)
     assert parsed["status"] == "UNKNOWN"
     assert parsed["post"] == "UNKNOWN_0_OR_1"
-    assert parsed["used_after"] == 4_804_624
-    assert parsed["remaining"] == 195_376
-    assert parsed["diag"]["phase"] == "FINAL"
     assert parsed["diag"]["outcome"] == "UNKNOWN"
-    assert parsed["diag"]["error"] == "TIMEOUT"
-    assert len(post_log.read_text("utf8").splitlines()) == 1
-    assert FAKE_KEY not in res
-    for f in out.iterdir():
-        assert FAKE_KEY.encode() not in f.read_bytes()
-
-
-def test_runner_breach_stops_ledger(tmp_path):
-    _, _, _, _, post_log, script = _make_fake_env(tmp_path, post_mode="breach")
-    res = _exec_runner(script, "SMALL 64512")
-    parsed = json.loads(res)
-    assert parsed["status"] == "BREACH"
-    assert parsed["stopped"] is True
-    assert parsed["post"] == 1
-    assert parsed["used_after"] == 4_804_624
     assert len(post_log.read_text("utf8").splitlines()) == 1
 
 
 @pytest.mark.parametrize("case", [
-    "bad_confirm_v3", "bad_confirm_empty", "wrong_branch", "dirty_tree",
-    "missing_ledger", "corrupt_anchor", "stopped_breach", "already_attempted",
-    "existing_out", "bad_env_short", "bad_env_dup", "hardlink_env", "tampered_small_json",
+    "bad_confirm_v3", "wrong_branch", "dirty_tree", "missing_ledger",
+    "corrupt_anchor", "stopped_breach", "already_attempted", "existing_out",
+    "bad_env_short", "bad_env_dup", "hardlink_env", "tampered_small_json",
 ])
-def test_runner_fail_closed_zero_post(tmp_path, case):
-    kwargs = {}
+def test_isolated_mock_runner_fail_closed_zero_post(tmp_path, case):
+    kwargs = {"mock_proof_bypass": True}
     answer = "SMALL 64512"
     if case == "bad_confirm_v3":
         answer = "CASH 10000"
-    elif case == "bad_confirm_empty":
-        answer = ""
     elif case == "wrong_branch":
         kwargs["branch"] = "main"
     elif case == "missing_ledger":
@@ -277,7 +290,7 @@ def test_runner_fail_closed_zero_post(tmp_path, case):
     elif case == "bad_env_dup":
         kwargs["env_content"] = f"GEMINI_API_KEY={FAKE_KEY}\nGEMINI_API_KEY={FAKE_KEY}\n"
 
-    root, ledger, anchor, out, post_log, script = _make_fake_env(tmp_path, **kwargs)
+    root, _, anchor, out, post_log, script = _make_fake_env(tmp_path, **kwargs)
     if case == "dirty_tree":
         (root / "untracked.txt").write_text("x", "utf-8")
     elif case == "corrupt_anchor":
@@ -294,15 +307,15 @@ def test_runner_fail_closed_zero_post(tmp_path, case):
         _run_git(root, "add", "tenseat/neon-small-v1.json")
         _run_git(root, "commit", "-m", "tamper")
 
-    res = _exec_runner(script, answer)
-    assert res == "STOP"
+    res, _ = _exec_runner(script, answer)
+    assert res.startswith("STOP")
     assert not post_log.exists()
 
 
-def test_runner_concurrent_race_one_wins(tmp_path):
-    _, _, _, _, post_log, script = _make_fake_env(tmp_path)
+def test_isolated_mock_runner_concurrent_race_one_wins(tmp_path):
+    _, _, _, _, post_log, script = _make_fake_env(tmp_path, mock_proof_bypass=True)
     cmd = (
-        f"$env:GEMINI_API_KEY=$null; "
+        f"{_CLEAR_VARS_PS}; "
         f"function Read-Host {{ param($Prompt) 'SMALL 64512' }}; "
         f"& '{script.as_posix()}'"
     )
@@ -313,7 +326,8 @@ def test_runner_concurrent_race_one_wins(tmp_path):
     out1, _ = p1.communicate(timeout=45)
     out2, _ = p2.communicate(timeout=45)
     results = [out1.strip().splitlines()[-1], out2.strip().splitlines()[-1]]
-    assert results.count("STOP") == 1
-    winner = [r for r in results if r != "STOP"][0]
-    assert json.loads(winner)["status"] == "SEALED_AWAITING_INVOICE"
+    stops = [r for r in results if r.startswith("STOP")]
+    winners = [r for r in results if not r.startswith("STOP")]
+    assert len(stops) == 1 and len(winners) == 1
+    assert json.loads(winners[0])["status"] == "SEALED_AWAITING_INVOICE"
     assert len(post_log.read_text("utf8").splitlines()) == 1

@@ -131,3 +131,27 @@ $env:PYTHONTZPATH='C:/Users/VisMed/miniconda3/pkgs/tzdata-2025b-h04d1e81_0/share
 本次於新分支 `feat/gate-d-neon-key-period` 僅修改 `tenseat/neon.py` 第 219 行一字元（`_-` → `._-`），未更動價格檔、預留公式 4,730,112、帳本/錨點、HTTP 狀態列或 part 驗證。新增 29 項假金鑰回歸測試（含 `AQ.` 假句點金鑰、無前綴不透明句點金鑰、邊界長度 20/256、傳統格式經真實 `HTTPSConnection` 假 socket 傳輸並核對 `x-goog-api-key` 標頭、回應回顯假句點金鑰拒絕、22 種畸形/控制/空白/注入/非 ASCII/越界值零 POST 且無預留）。未讀取或修改真實 `.env`，未呼叫真實 API。
 
 按上節 PYTHONTZPATH 執行 `.venv/Scripts/python -m pytest -q tests/test_neon.py tests/test_neon_review.py` 得 122 passed（5.61 秒）。封鎖 socket 全套 `.venv/Scripts/python -m pytest -q` 得 512 passed（82.32 秒），含原 483 項。歷史 SHA256 33/33 一致。待獨立 GPT 覆核及外部 v3 腳本審計通過後，方得由持有人決定後續單次試跑。
+
+## 安全持久診斷紀錄（Item 50，2026-12-28）
+
+針對 Item 47（e581）單次 `UNKNOWN` 無法由本地證據區分失敗階段與是否送達的缺口，於新分支 `feat/gate-d-neon-diagnostics`（基線 `aba79089af22feaa91926b060e3f805bf8174eee`）實作有界、無秘密、原子化、不破壞原架構的持久診斷紀錄。**原 e581 仍維持結案 `UNKNOWN`，`4,730,112` 微美元預留全額鎖定（`used=4,740,112` 含 `prior=10,000`、`remaining=259,888`），無追溯診斷資料、無重設或釋放。**
+
+### 儲存與安全界線
+
+- **獨立旁檔（不改三庫結構）**：對檔案型 `seat.db` 寫入同目錄 `<seat_db>.neon-diag-<identity_hash16>.json`（`:memory:` 僅存 `store.last_diag`，除非顯式傳入 `diag_path`）；完全不動 `seat.db`、`ledger`、`anchor` 的資料表、trigger、價格檔或預算語意。
+- **有界與白名單（`neon-diag-v1`，上限 `1,024` bytes）**：僅允許列舉與驗證過型別的欄位：`stage`、`error`、`transport`（`NOT_SENT` / `UNKNOWN_0_OR_1` / `RESPONSE_RECEIVED`）、原始狀態列解析之 `http_version`（`HTTP/1.0` / `HTTP/1.1`）與 `http_status`（`100..599` 整數）、`finish_reason`（固定白名單或 `UNRECOGNIZED`）、驗證後非負整數 `usage`（排除布林/浮點/負值）、布林旗標（`model_match`、`service_tier_ok`、`content_encoding_present`、`has_thought_part`）、整數計數（`extra_usage_field_count`、`unknown_part_field_count`、`candidate_count`、`part_count`、`response_bytes`）與內部字面代碼（`missing_field`、`framing_code`）。若仍超限則退回最小截斷核心紀錄（`truncated: true`）。
+- **絕不記錄秘密或供應商自由文字**：不記錄例外訊息（僅依例外型別與內部代碼分類）、HTTP 原因片語、標頭值、prompt、原始回應、金鑰或環境變數。`identity` 僅存 SHA256。
+- **原子性、崩潰恢復與不遮蔽權威狀態**：
+  1. `budget.reserve` 提交後立即寫入 `phase="IN_PROGRESS"`、`transport="UNKNOWN_0_OR_1"`；若在送出期間崩潰（如 `KeyboardInterrupt`），`recover()` 後仍保留該不確定紀錄與全額預留。
+  2. `CONNECT`（含 TLS）失敗誠實標記 `NOT_SENT`；`REQUEST` 起及未讀到狀態列的 `STATUS` 逾時/EOF 一律標記 `UNKNOWN_0_OR_1`；讀到非空原始回應列後標記 `RESPONSE_RECEIVED`。
+  3. 終態 `FINAL` 以同目錄 `O_CREAT|O_EXCL`（`0o600`）暫存檔、`flush` + `os.fsync` + `os.replace` 原子寫入；拒絕符號連結與目錄，且已存在的 `FINAL` 絕不覆寫。
+  4. 診斷寫入失敗被隔離捕捉，**絕不遮蔽權威 `UNKNOWN` / `BREACH` / `SEALED_AWAITING_INVOICE`、不釋放預留、不重試、不捏造帳務**。
+- **唯讀查詢 CLI**：`.venv/Scripts/python -m tenseat.neon diag --db <seat.db> --identity <id>`（不建立空庫、不修改任何檔案；無檔回傳 `null`）。
+- **相容性**：保留 `_post(data, key)` 兩參數簽章（改以 `contextvars.ContextVar` 傳遞診斷內容）並於模組匯入時保存 `_SSL_ERROR = ssl.SSLError`；所有原有嚴格回應拒收邏輯不變（不將畸形或不完整輸出轉為 `VALID`）。
+
+### 離線驗證結果
+
+- 定向測試（`tests/test_neon.py tests/test_neon_review.py tests/test_neon_diagnostics.py`）：`156 passed in 24.38s`（新增 34 項診斷測試，涵蓋網路/TLS/逾時/EOF、兩參數 monkeypatch `_post`、`deadline` 過期、HTTP 400/401/403/429/500/503 與畸形/HTTP/1.0 狀態列、`Content-Encoding` 偽標頭、外層與內層 JSON 解析、`MAX_TOKENS` 與含控制字元/金絲雀 `finishReason`、缺 `thoughtsTokenCount`、額外金絲雀 usage 欄與布林排除、`modelVersion`/`serviceTier` `BREACH`、雙 part/混合 part/回顯假金鑰、崩潰恢復、診斷目錄與 `os.replace` 失敗不遮蔽、`FINAL` 一次寫入、CLI `diag` 與超限截斷）。
+- 全套封鎖 socket 執行：首輪 `537 passed`，其餘 2 failed + 7 errors 均為高負載下無關模組 `tenseat/research/parser.py` 子程序 5 秒 `subprocess.TimeoutExpired`；單獨重跑 `tests/test_research.py` 得 `79 passed in 81.80s`（合計 546/546 通過）。
+- 歷史 `input_inventory` 雜湊：`33/33` 一致。
+- 未讀取或修改真實 `.env`、真實金鑰或正式帳本/錨點/輸出；零網路/API/模型呼叫。待協調者指派獨立 Neon 覆核。

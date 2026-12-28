@@ -197,3 +197,48 @@ $env:PYTHONTZPATH='C:/Users/VisMed/miniconda3/pkgs/tzdata-2025b-h04d1e81_0/share
 - `_acquire_diag_lock` 於 `_try_lock_fd(fd)` 回傳 `"CONTENDED"` 時，無論 `created` 為 `True` 或 `False`，皆禁止呼叫 `_cleanup_failed_create`；一律關閉 `fd` 並於 `deadline` 內重試，避免 Windows 建鎖者丟失 `FINAL` 與 POSIX 刪除活躍持有者鎖檔。
 - `_cleanup_failed_create` 於 POSIX（`_msvcrt is None`）且 `locked=False` 時絕不無鎖呼叫 `unlink`（僅關閉 `fd`；真正孤兒鎖檔由下一位寫入者取得 `flock` 後於持鎖期間安全回收）。
 - 非阻擋觀察（P3-1）：Windows 極端多執行緒高頻讀取風暴下，`os.replace` 可能因 NTFS 共享衝突回傳 `PermissionError` 而安全 fail-closed（`store.last_diag` 保留完整、不遮蔽權威狀態、零殘留）。未擴充重試範圍。
+
+## 小額信封閘門與獨立第二次試跑腳本（Item 52，**BLOCKED 離線原型**，待獨立 Neon 再覆核）
+
+> **強制阻塞與禁止執行聲明**：經獨立 Neon 覆核（`CHANGES REQUESTED`）確認離線環境無法提供供應商級輸入／輸出 token 上界證明，本模組之 `small-v1` 已改為**硬性 `FAIL CLOSED` 阻塞離線原型（BLOCKED offline prototype）**。**所有 `small-v1` 進入點（`reserve()`、`small_preflight_existing()`、`dispatch()`、CLI `send`、`scripts/Neon-Small-Once-v1.ps1`）一律在預留與派送前拒絕（`SMALL_TOKEN_BOUND_UNPROVEN` / `BLOCKED_TOKEN_BOUND_UNPROVEN`），零預留、零 POST。** **`64,512` 微美元僅為假設性離線估算，並非保證之現金上界，亦不構成實盤核准。** 無任何操作員確認碼、字串標籤、緩衝倍率、自簽 JSON 或事後 `BREACH` 可豁免此閘門。原 Item 47（e581）`UNKNOWN` 維持全額鎖定 `4,730,112` 微美元（含 `prior=10,000`，`used=4,740,112`，`remaining=259,888`，`actual_cash=null`）。其他裝置一律 **OFFLINE ONLY**。
+
+### 假設性估算推導（非供應商證明、不可派送）
+
+| 項目 | 數值 | 說明 |
+| --- | ---: | --- |
+| 凍結單價（標準層，含推理） | `3` / `15` 微美元/token | 引用未更動之 `neon-v1.json`（canonical SHA256 `8ae417f4...`） |
+| 凍結規格檔 | `neon-small-v1.json` | canonical SHA256 `384b68cdebc326b897f4e215fb427f9b841260e7c80ec569fc69d37ccdaa4474` |
+| `SMALL_MAX_WIRE_BYTES` | `2,048` bytes | 僅允許固定 synthetic 純 7-bit printable ASCII JSON（實測 `neon-synthetic-small-01` 約 `1,990` bytes；最長 48 字元 ID 約 `2,015` bytes） |
+| 假設性輸入上界 | `8,192` tokens | `2,048 × 1 + 6,144`（**無官方 tokenizer / `countTokens` 證明，故硬性阻塞**） |
+| 假設性輸出上界（推理＋答案） | `512` tokens | `maxOutputTokens=512`、`thinkingLevel="LOW"`（**離線無硬計費保證，故硬性阻塞**） |
+| 假設性稅前總額（無浮點） | `32,256` 微美元 | `8,192 × 3 + 512 × 15` |
+| 假設性本機緩衝 | `2/1`（`+100%`） | 本機假設，**非 Google 收費規則** |
+| **假設性 `SMALL_HOLD` 估算** | **`64,512` 微美元** | USD `0.064512`（**僅作離線原型估算，非保證現金上限**） |
+
+### 獨立 Neon 覆核後修補摘要（P0 / P1 / P2 / P3）
+
+- **P0（未證明 token 上界硬性 fail-closed）**：新增無條件拒絕之 `require_small_token_bound_proof(spec)`（無旁路狀態列舉、無自簽 JSON 路線、無測試開關），於 `reserve()`、`small_preflight_existing()`、`_dispatch()`、`Neon-Small-Once-v1.ps1`（`check` 與 `send`）全數強制拒絕。未來解鎖必須另案執行經核准之外部證據工作流（含免費性確認與固定 payload 之供應商 token 證明）並重新修改程式碼與覆核。
+- **P1（`BLOCKED_OR_UNKNOWN` 誤報 `post: 0`）**：`scripts/Neon-Small-Once-v1.ps1` 改以證據優先 `_classify_post()`；只要 `transport == 'RESPONSE_RECEIVED'` 一律回報 `1`，凡 `BLOCKED_OR_UNKNOWN`、`used_after != used_before` 或 `transport == 'UNKNOWN_0_OR_1'` 一律 conservative 回報 `'UNKNOWN_0_OR_1'`。
+- **P1（MSIX 虛擬化命名空間與 NTFS junction／硬連結防護）**：新增 `inspect_runtime_namespace()` / `require_expected_msix_namespace()`（以純合成路徑核對 `EXPECTED_MSIX_PFN = PythonSoftwareFoundation.Python.3.13_qbz5n2kfra8p0`，不讀取或遷移正式 DB）；`neon_budget._locked()` 與操作腳本全面阻擋 symlink、NTFS directory junction（含父目錄與 `out.parent`）與硬連結（`st_nlink != 1`）。
+- **P2（封鎖 `SSL_CERT_FILE`/`SSL_CERT_DIR` 與不安全信任／代理覆寫）**：PowerShell `Assert-TrialContext` 與內嵌 Python（於讀取金鑰前）同步阻擋 `PYTHONPATH`、`PYTHONHOME`、`PYTHONSTARTUP`、`PYTHONINSPECT`、`SSLKEYLOGFILE`、`SSL_CERT_FILE`、`SSL_CERT_DIR`、`REQUESTS_CA_BUNDLE`、`CURL_CA_BUNDLE`、`NODE_EXTRA_CA_CERTS`、`HTTPS_PROXY`、`HTTP_PROXY`、`ALL_PROXY`、`NO_PROXY`（大小寫），PowerShell 另於啟動前阻擋外部注入之 `PYTHONUSERBASE`（註：MSIX Python 3.13 啟動器會自行於內部程序注入 `PYTHONUSERBASE`，且 `-I -S` 已忽略之），全程不讀取或記錄任何值。
+- **P2（`reconcile()` 用量欄位一致性）**：`reconcile()` 改用共用 `_valid_usage_for_spec()` 驗證 `prompt, thoughts, answer, gross`，違規列（如 `prompt=8193, gross=24609`）強制記錄永久 `BREACH` 而非矛盾之 `VERIFIED`。
+- **P3（腳本硬化）**：記錄非秘密 `key_source`（`ENV` / `DOTENV`）、核對 `pre["attempts_count"] == 1`、保留無秘密 `STOP <stage> NO RETRY` 階段碼。
+
+> 註：未經獨立 Neon 再覆核 PASS 與外部 token 上界證據工作流完成前，嚴禁執行任何實盤呼叫。
+
+## 獨立單次 `:countTokens` 量測契約（Item 52 e681，離線實作，預設停用）
+
+> **零呼叫與隔離聲明**：新增獨立模組 [neon_count_tokens.py](../tenseat/neon_count_tokens.py)，**預設停用（`mode="disabled"`）**、完全不匯入或不修改 `LEDGER`/`ANCHOR`/`seat.db`，**不**啟用 `generateContent`、**不**解鎖 `small-v1`（維持硬阻塞）、**不**釋放原 e581 `4,730,112` + `10,000`（`used=4,740,112`，`remaining=259,888`）。量測所得 token 數**非**供應商保證計費輸入上界，AI Studio 免費條文僅載於舊名 `GetTokens`（非已確立之 `:countTokens` 定價保證）。待獨立 Neon 覆核通過及持有人另行明確執行授權前，嚴禁呼叫真實端點。
+
+- **固定無秘密合成指紋（對齊規劃 v2）**：
+  - `identity`: `neon-synthetic-small-01`
+  - `nonce`: `7c9e6679-7425-40de-944b-e07fc1f90ae7`（UUIDv4）
+  - `deadline`: `2026-12-28T19:00:00.123456+00:00`（32 字元微秒 UTC ISO-8601）
+  - `request_hash`: `0721a69047045830cc356b8dbc3430ef1f760b7e7ad3777b0f48bb9139780d24`
+  - `wire`: `1,990` bytes（SHA256 `87fbc2469e83461f27bc78ea851c0d93824279c3d52234b3fce834995b7f1143`）
+  - `ct_bytes`: `2,048` bytes（獨立外殼上限 `2,560` bytes；SHA256 `e5e8a018caf50d289ae26b8d841073a69fbd8851037588e577f0a088043706d2`）
+- **認證與傳輸界線**：僅限 `POST /v1beta/models/gemini-4-neon:countTokens` ＋ `x-goog-api-key` 標頭（嚴禁 `?key=` URL 查詢參數與金鑰回顯，退出即清除）；復用 `neon._NeonResponse` 與 `neon._body` 嚴格 framing（單次 `HTTP/1.1 200`、回應體 `<= 8,192` bytes、禁壓縮、30s 逾時、零重導／重試）；`live` 模式額外要求顯式旗標、`budget.assert_safe_env_overrides()` 與 `budget.require_expected_msix_namespace()`。
+- **官方 4 欄校驗與高值獨立旗標**：僅允 `totalTokens`、`cachedContentTokenCount`、`promptTokensDetails`、`cacheTokensDetails`（拒未知／重複鍵；選填細部檢核為本機嚴格規則）。合法高值完整留存（`measurement_valid: true`），獨立輸出 `meets_or_exceeds_current_cache_floor_4096`（`>= 4096`）與 `exceeds_prototype_input_assumption_8192`（`> 8192`），並強制標記 `measurement_only: true`、`billing_guarantee: false`、`authorizes_generation: false`。
+- **獨立持久化單次防重**：透過獨立量測狀態檔（禁與 `LEDGER`/`ANCHOR` 及其 SQLite／鎖旁檔共用路徑，於 `abspath` 前先驗原始路徑以拒 `..` 穿越 NTFS junction，並拒 ADS `:`、`\\?\`/`\\.\`、保留裝置名、尾隨空白／句點、symlink 與硬連結）先以 `O_CREAT|O_EXCL` 寫入 `IN_PROGRESS`（`OSError` 回傳 `BLOCKED`/`STATE_CREATE_FAILED`），再以 OS 核心鎖原子更新為 `FINAL`；崩潰、失敗或併發競爭皆永久封鎖重試。`read_state()` 強制逐欄驗證型別、不變安全旗標（`measurement_only=true`、`billing_guarantee=false`、`authorizes_generation=false`）、固定常數綁定與跨欄一致性；`totalTokens` 設上界 `10^12`，截斷降級永不回報 `MEASURED`。
+- **受 pin 檔案 diff 邊界**：`scripts/Neon-Small-Once-v1.ps1` 與 `tests/test_neon_small_runner.py` 改對 8 個受 pin 檔案本身執行 `git diff --quiet <code_head> HEAD -- <8 pinned files>`（維持 8 檔 LF SHA256 完整綁定，避免新增無關獨立模組 `neon_count_tokens.py` 導致已提交 HEAD 誤報失敗）。
+

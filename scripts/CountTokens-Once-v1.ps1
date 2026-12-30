@@ -162,13 +162,20 @@ def run():
             print('PREFLIGHT_OK POST=0 MODE=COUNT_TOKENS_ONLY CT_HASH='+fp['ct_hash'])
             return
         require(action=='measure' and sys.argv[2]=='COUNT_TOKENS e5e8a018caf50d28' and sys.argv[3]==code_head)
+        key_source_mode=sys.argv[4] if len(sys.argv)==6 else ''
+        require(key_source_mode in ('AUTO','PROMPT_ONLY'))
         stage='recheck-source'
         b.assert_safe_env_overrides()
         head_recheck, files_recheck = validate()
         require(head_recheck==head_now and files_recheck==files)
         stage='key-load'
-        if env_key:
-            key_source='ENV_OR_PROMPT'
+        if key_source_mode=='PROMPT_ONLY':
+            require(bool(env_key))
+            key_source='PROMPT'
+            key=env_key
+            env_key=None
+        elif env_key:
+            key_source='ENV'
             key=env_key
             env_key=None
         else:
@@ -276,13 +283,25 @@ Push-Location -LiteralPath $root
     $answer=Read-Host '僅在明確授權執行一次固定 countTokens 量測時輸入 COUNT_TOKENS e5e8a018caf50d28（否則按 Enter 停止）'
     if ($answer -cne $confirmPhrase) {throw 'not confirmed'}
     Assert-LauncherContext
-    if (-not $held -and $PromptKey) {
+    $keySourceMode='AUTO'
+    if ($PromptKey) {
+      $keySourceMode='PROMPT_ONLY'
+      $held=$null
       $sec=Read-Host 'API key (hidden input)' -AsSecureString
+      if ($null -eq $sec) {throw 'empty prompt key'}
       $keyPlain=[System.Net.NetworkCredential]::new('',$sec).Password
+      $sec.Dispose()
+      $sec=$null
+      if ([string]::IsNullOrWhiteSpace($keyPlain) -or ($keyPlain -cnotmatch '\A[A-Za-z0-9._-]{20,256}\z')) {
+        $keyPlain=$null
+        throw 'invalid prompt key'
+      }
       $held=$keyPlain
+      $keyPlain=$null
+      Assert-LauncherContext
     }
     if ($held) {$env:GEMINI_API_KEY=$held}
-    $reply=$code | & $py -I -B -S - measure $answer $codeHead $root 2>$null
+    $reply=$code | & $py -I -B -S - measure $answer $codeHead $keySourceMode $root 2>$null
     if (($LASTEXITCODE -in 0,2) -and ($reply -is [string]) -and $reply.Length -le 4096 -and $reply.StartsWith('{')) {
       $parsed=$reply | ConvertFrom-Json
       if ($parsed.code_head -ceq $codeHead -and $parsed.mode -ceq 'COUNT_TOKENS_ONLY' -and $parsed.ct_hash -ceq 'e5e8a018caf50d289ae26b8d841073a69fbd8851037588e577f0a088043706d2') {$result=$reply}

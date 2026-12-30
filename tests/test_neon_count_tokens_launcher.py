@@ -62,7 +62,7 @@ def test_launcher_static_pins_and_isolation():
     assert "activate_once(" not in py
     assert "reserve(" not in py
     assert "reconcile(" not in py
-    assert "generateContent" not in py or "generateContent" in "ct.fingerprint"
+    assert "generateContent" not in py
     assert "?key=" not in py
     assert "require_expected_msix_namespace(" in py
     assert "assert_safe_env_overrides(" in py
@@ -129,12 +129,19 @@ def _make_fake_env(tmp_path, *, env_content=f"GEMINI_API_KEY={FAKE_KEY}\n",
     out = state_dir / "gate-d-counttokens-v2-once"
     post_log = tmp_path / "posts.txt"
 
+    def _replace_exact(src, old, new, expected_count=1):
+        actual = src.count(old)
+        assert actual == expected_count, f"Expected {expected_count}x {old!r}, got {actual}"
+        return src.replace(old, new)
+
     txt = _launcher_text()
-    txt = txt.replace(
+    txt = _replace_exact(
+        txt,
         "$root='C:/Users/VisMed/orca/workspaces/十席量化模擬交易台/chiton'",
         f"$root='{root.as_posix()}'",
     )
-    txt = txt.replace(
+    txt = _replace_exact(
+        txt,
         "$py='C:/Users/VisMed/orca/workspaces/十席量化模擬交易台/chiton/.venv/Scripts/python.exe'",
         f"$py='{Path(sys.executable).as_posix()}'",
     )
@@ -143,9 +150,9 @@ def _make_fake_env(tmp_path, *, env_content=f"GEMINI_API_KEY={FAKE_KEY}\n",
          f"(Get-Item -Force -LiteralPath '{(root / '.git').as_posix()}').CreationTimeUtc.Ticks"],
         text=True,
     ).strip())
-    txt = txt.replace("639330056787145438", str(real_ticks))
-    txt = txt.replace("467ef3057bf6eae219b9b7033e56c489025d5041", fake_code_head)
-    txt = txt.replace("C:/Users/VisMed/AppData/Local/gate-d-counttokens-v2-once", out.as_posix())
+    txt = _replace_exact(txt, "639330056787145438", str(real_ticks))
+    txt = _replace_exact(txt, "467ef3057bf6eae219b9b7033e56c489025d5041", fake_code_head, expected_count=2)
+    txt = _replace_exact(txt, "C:/Users/VisMed/AppData/Local/gate-d-counttokens-v2-once", out.as_posix())
     inject = f"""
         def _deny_net(event, args):
             if event.startswith('socket.'):
@@ -155,8 +162,7 @@ def _make_fake_env(tmp_path, *, env_content=f"GEMINI_API_KEY={FAKE_KEY}\n",
         b.ANCHOR=Path('{anchor.as_posix()}')
         def _fake_ct_post(data, key):
             with open('{post_log.as_posix()}','a',encoding='utf8') as pf:
-                pf.write(str(len(data))+'\\n')
-            if key!='{FAKE_KEY}': raise ValueError('KEY_MISMATCH')
+                pf.write(str(len(data))+'|'+key[:12]+'\\n')
             mode='{post_mode}'
             if mode=='timeout': raise TimeoutError('SECRET_'+key)
             if mode=='high5000':
@@ -166,7 +172,8 @@ def _make_fake_env(tmp_path, *, env_content=f"GEMINI_API_KEY={FAKE_KEY}\n",
 """
     if finalize_fail:
         inject += "        ct._finalize_marker=lambda *a,**k: False\n"
-    txt = txt.replace(
+    txt = _replace_exact(
+        txt,
         "        require(Path(ct.__file__).resolve()==root/'tenseat/neon_count_tokens.py')",
         "        require(Path(ct.__file__).resolve()==root/'tenseat/neon_count_tokens.py')\n" + inject,
     )
@@ -175,18 +182,25 @@ def _make_fake_env(tmp_path, *, env_content=f"GEMINI_API_KEY={FAKE_KEY}\n",
     return root, ledger, anchor, out, post_log, script
 
 
-def _exec_launcher(script, *, args="", answer=CONFIRM, extra_ps="", read_host_body=None):
+def _exec_launcher(script, *, args="", answer=CONFIRM, extra_ps="", read_host_body=None,
+                   secure_body=None):
     rh_body = read_host_body if read_host_body is not None else f"$global:prompted=$true; '{answer}'"
+    sec_body = (
+        secure_body
+        if secure_body is not None
+        else f"$global:pk_called=$true; return ConvertTo-SecureString '{FAKE_KEY}' -AsPlainText -Force"
+    )
     cmd = (
         f"{_CLEAR_VARS_PS}; {extra_ps} "
-        f"$global:prompted=$false; "
+        f"$global:prompted=$false; $global:pk_called=$false; "
         f"function Read-Host {{ param($Prompt, [switch]$AsSecureString) "
-        f"if ($AsSecureString) {{ return ConvertTo-SecureString '{FAKE_KEY}' -AsPlainText -Force }} "
+        f"if ($AsSecureString) {{ {sec_body} }} "
         f"{rh_body} }}; "
         f"$res = & '{script.as_posix()}' {args}; "
         f"$left = [bool]$env:GEMINI_API_KEY; "
         f"Write-Output ('__LEFT__=' + $left); "
         f"Write-Output ('__PROMPTED__=' + $global:prompted); "
+        f"Write-Output ('__PK__=' + $global:pk_called); "
         f"Write-Output ('__RES__=' + $res)"
     )
     proc = subprocess.run(
@@ -196,14 +210,15 @@ def _exec_launcher(script, *, args="", answer=CONFIRM, extra_ps="", read_host_bo
     out = proc.stdout
     left = re.search(r"__LEFT__=(True|False)", out)
     prompted = re.search(r"__PROMPTED__=(True|False)", out)
+    pk = re.search(r"__PK__=(True|False)", out)
     res = out.split("__RES__=", 1)[1].strip() if "__RES__=" in out else ""
     assert left is not None and left.group(1) == "False", f"Secret leaked! stdout={out!r}"
-    return res, (prompted.group(1) == "True" if prompted else False)
+    return res, (prompted.group(1) == "True" if prompted else False), (pk.group(1) == "True" if pk else False)
 
 
 def test_default_preflight_zero_requests_no_dotenv_no_marker(tmp_path):
     _, ledger, anchor, out, post_log, script = _make_fake_env(tmp_path, env_content=None)
-    res, prompted = _exec_launcher(script, args="", extra_ps=f"$env:GEMINI_API_KEY='{FAKE_KEY}';")
+    res, prompted, _ = _exec_launcher(script, args="", extra_ps=f"$env:GEMINI_API_KEY='{FAKE_KEY}';")
     assert res == "PREFLIGHT_OK POST=0 MODE=COUNT_TOKENS_ONLY CT_HASH=e5e8a018caf50d289ae26b8d841073a69fbd8851037588e577f0a088043706d2"
     assert prompted is False
     assert not out.exists() and not post_log.exists()
@@ -214,7 +229,7 @@ def test_measure_once_happy_poisoned_pyc_and_ledger_untouched(tmp_path):
     l_before = hashlib.sha256(ledger.read_bytes()).hexdigest()
     a_before = hashlib.sha256(anchor.read_bytes()).hexdigest()
 
-    res, prompted = _exec_launcher(script, args="-Mode MeasureOnce")
+    res, prompted, _ = _exec_launcher(script, args="-Mode MeasureOnce")
     assert prompted is True
     assert len(res.encode("utf-8")) <= 4096
     parsed = json.loads(res)
@@ -239,7 +254,7 @@ def test_measure_once_happy_poisoned_pyc_and_ledger_untouched(tmp_path):
     assert hashlib.sha256(anchor.read_bytes()).hexdigest() == a_before
 
     # Second invocation MUST stop (zero retry).
-    res2, _ = _exec_launcher(script, args="-Mode MeasureOnce")
+    res2, _, _ = _exec_launcher(script, args="-Mode MeasureOnce")
     assert res2.startswith("STOP")
     assert len(post_log.read_text("utf-8").splitlines()) == 1
 
@@ -248,7 +263,7 @@ def test_measure_once_timeout_unknown_and_finalize_fail_truthful(tmp_path):
     sub1 = tmp_path / "t1"
     sub1.mkdir()
     _, _, _, out1, post_log1, script1 = _make_fake_env(sub1, post_mode="timeout")
-    res1, _ = _exec_launcher(script1, args="-Mode MeasureOnce")
+    res1, _, _ = _exec_launcher(script1, args="-Mode MeasureOnce")
     p1 = json.loads(res1)
     assert p1["status"] == "FAILED"
     assert p1["measurement_valid"] is False
@@ -259,7 +274,7 @@ def test_measure_once_timeout_unknown_and_finalize_fail_truthful(tmp_path):
     assert len(post_log1.read_text("utf-8").splitlines()) == 1
 
     # Re-run after timeout MUST NOT retry.
-    res1_retry, _ = _exec_launcher(script1, args="-Mode MeasureOnce")
+    res1_retry, _, _ = _exec_launcher(script1, args="-Mode MeasureOnce")
     assert res1_retry.startswith("STOP")
     assert len(post_log1.read_text("utf-8").splitlines()) == 1
 
@@ -267,7 +282,7 @@ def test_measure_once_timeout_unknown_and_finalize_fail_truthful(tmp_path):
     sub2 = tmp_path / "t2"
     sub2.mkdir()
     _, _, _, _, _, script2 = _make_fake_env(sub2, finalize_fail=True)
-    res2, _ = _exec_launcher(script2, args="-Mode MeasureOnce")
+    res2, _, _ = _exec_launcher(script2, args="-Mode MeasureOnce")
     p2 = json.loads(res2)
     assert p2["status"] == "MEASURED"
     assert p2["state_finalized"] is False
@@ -275,10 +290,11 @@ def test_measure_once_timeout_unknown_and_finalize_fail_truthful(tmp_path):
 
 def test_measure_once_high_5000_flags_and_prompt_key(tmp_path):
     _, _, _, _, post_log, script = _make_fake_env(tmp_path, env_content=None, post_mode="high5000")
-    res, _ = _exec_launcher(script, args="-Mode MeasureOnce -PromptKey")
+    res, _, pk = _exec_launcher(script, args="-Mode MeasureOnce -PromptKey")
+    assert pk is True
     parsed = json.loads(res)
     assert parsed["status"] == "MEASURED"
-    assert parsed["key_source"] == "ENV_OR_PROMPT"
+    assert parsed["key_source"] == "PROMPT"
     assert parsed["total_tokens"] == 5000
     assert parsed["meets_or_exceeds_current_cache_floor_4096"] is True
     assert parsed["exceeds_prototype_input_assumption_8192"] is False
@@ -291,7 +307,7 @@ def test_source_tamper_during_prompt_and_cancellation_cleanup(tmp_path):
     sub1.mkdir()
     root, _, _, out, post_log, script = _make_fake_env(sub1)
     rh = f"Add-Content -LiteralPath '{(root / 'tenseat' / 'neon_count_tokens.py').as_posix()}' -Value '#tamper'; '{CONFIRM}'"
-    res, _ = _exec_launcher(script, args="-Mode MeasureOnce", read_host_body=rh)
+    res, _, _ = _exec_launcher(script, args="-Mode MeasureOnce", read_host_body=rh)
     assert res == "STOP source-pin NO RETRY"
     assert not out.exists() and not post_log.exists()
 
@@ -299,7 +315,7 @@ def test_source_tamper_during_prompt_and_cancellation_cleanup(tmp_path):
     sub2 = tmp_path / "cancel"
     sub2.mkdir()
     _, _, _, out2, post_log2, script2 = _make_fake_env(sub2)
-    res2, _ = _exec_launcher(
+    res2, _, _ = _exec_launcher(
         script2, args="-Mode MeasureOnce",
         extra_ps=f"$env:GEMINI_API_KEY='{FAKE_KEY}';",
         read_host_body="throw 'cancelled'",
@@ -356,7 +372,7 @@ def test_launcher_fail_closed_zero_post(tmp_path, case):
         _run_git(root, "add", ".env-link")
         _run_git(root, "commit", "-m", "link")
 
-    res, _ = _exec_launcher(script, args="-Mode MeasureOnce", answer=answer, extra_ps=extra_ps)
+    res, _, _ = _exec_launcher(script, args="-Mode MeasureOnce", answer=answer, extra_ps=extra_ps)
     assert res.startswith("STOP")
     assert not post_log.exists()
 
@@ -370,7 +386,7 @@ def test_launcher_rejects_junction_parent(tmp_path):
         pytest.skip("mklink /J unavailable in this environment")
     try:
         _, _, _, _, post_log, script = _make_fake_env(tmp_path, use_parent_dir=junc_parent)
-        res, _ = _exec_launcher(script, args="-Mode MeasureOnce")
+        res, _, _ = _exec_launcher(script, args="-Mode MeasureOnce")
         assert res.startswith("STOP")
         assert not post_log.exists()
     finally:
@@ -396,3 +412,88 @@ def test_launcher_concurrent_race_one_wins(tmp_path):
     assert len(stops) == 1 and len(winners) == 1
     assert json.loads(winners[0])["status"] == "MEASURED"
     assert len(post_log.read_text("utf-8").splitlines()) == 1
+
+
+@pytest.mark.parametrize("ambient_present,dotenv_present,sec_kind", [
+    (False, True, "empty"),
+    (True, True, "empty"),
+    (False, True, "spaces"),
+    (True, True, "spaces"),
+    (True, True, "cancel"),
+    (False, True, "null_sec"),
+    (True, False, "short"),
+    (True, True, "bad_chars"),
+    (True, True, "crlf_space"),
+    (True, True, "valid_prompt"),
+    (False, False, "valid_prompt"),
+])
+def test_prompt_key_matrix_p1_p2(tmp_path, ambient_present, dotenv_present, sec_kind):
+    ambient_key = "AQ.ambient_canary_key_1234567890"
+    dotenv_key = "AQ.dotenv_canary_key_12345678901"
+    prompt_key = "AQ.prompt_canary_key_12345678901"
+    env_content = f"GEMINI_API_KEY={dotenv_key}\n" if dotenv_present else None
+    _, _, _, out, post_log, script = _make_fake_env(tmp_path, env_content=env_content)
+    extra_ps = f"$env:GEMINI_API_KEY='{ambient_key}';" if ambient_present else ""
+    sec_map = {
+        "empty": "$global:pk_called=$true; return New-Object System.Security.SecureString",
+        "spaces": "$global:pk_called=$true; return ConvertTo-SecureString '   ' -AsPlainText -Force",
+        "cancel": "$global:pk_called=$true; throw 'cancelled'",
+        "null_sec": "$global:pk_called=$true; return $null",
+        "short": "$global:pk_called=$true; return ConvertTo-SecureString 'short_key' -AsPlainText -Force",
+        "bad_chars": "$global:pk_called=$true; return ConvertTo-SecureString 'AQ.bad$key with spaces!12345' -AsPlainText -Force",
+        "crlf_space": f"$global:pk_called=$true; return ConvertTo-SecureString '{prompt_key} ' -AsPlainText -Force",
+        "valid_prompt": f"$global:pk_called=$true; return ConvertTo-SecureString '{prompt_key}' -AsPlainText -Force",
+    }
+    res, prompted, pk_called = _exec_launcher(
+        script, args="-Mode MeasureOnce -PromptKey", extra_ps=extra_ps, secure_body=sec_map[sec_kind],
+    )
+    assert prompted is True and pk_called is True
+    for canary in (ambient_key, dotenv_key, prompt_key):
+        assert canary not in res
+    if sec_kind == "valid_prompt":
+        parsed = json.loads(res)
+        assert parsed["status"] == "MEASURED"
+        assert parsed["key_source"] == "PROMPT"
+        logged = post_log.read_text("utf-8").splitlines()
+        assert len(logged) == 1
+        assert logged[0].endswith("|" + prompt_key[:12])
+    else:
+        assert res == "STOP"
+        assert not out.exists()
+        assert not post_log.exists()
+
+
+def test_prompt_key_recheck_blocks_pythonuserbase_and_direct_python_prompt_only(tmp_path):
+    sub1 = tmp_path / "pub"
+    sub1.mkdir()
+    _, _, _, out1, post_log1, script1 = _make_fake_env(sub1)
+    sec_body = f"$global:pk_called=$true; $env:PYTHONUSERBASE='injected_base'; return ConvertTo-SecureString '{FAKE_KEY}' -AsPlainText -Force"
+    res1, _, pk1 = _exec_launcher(script1, args="-Mode MeasureOnce -PromptKey", secure_body=sec_body)
+    assert pk1 is True and res1 == "STOP"
+    assert not out1.exists() and not post_log1.exists()
+
+    sub2 = tmp_path / "direct"
+    sub2.mkdir()
+    root2, _, _, out2, post_log2, script2 = _make_fake_env(sub2, env_content=f"GEMINI_API_KEY={FAKE_KEY}\n")
+    py_code = _extract_py(script2.read_text("utf-8-sig"))
+    fake_head = _run_git(root2, "rev-parse", "HEAD").strip().decode("ascii")
+    proc = subprocess.run(
+        [sys.executable, "-I", "-B", "-S", "-", "measure", CONFIRM, fake_head, "PROMPT_ONLY", str(root2)],
+        input=py_code, cwd=str(root2), capture_output=True, text=True, timeout=30,
+        env={k: v for k, v in os.environ.items() if k in ("SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "TEMP", "TMP", "PATH", "USERPROFILE")},
+    )
+    assert proc.returncode == 1
+    assert proc.stdout.strip() == "STOP key-load NO RETRY"
+    assert not out2.exists() and not post_log2.exists()
+
+
+def test_measure_once_without_prompt_key_uses_ambient_env(tmp_path):
+    ambient_key = "AQ.ambient_auto_key_12345678901"
+    _, _, _, _, post_log, script = _make_fake_env(tmp_path, env_content=None)
+    res, _, pk = _exec_launcher(script, args="-Mode MeasureOnce", extra_ps=f"$env:GEMINI_API_KEY='{ambient_key}';")
+    assert pk is False
+    parsed = json.loads(res)
+    assert parsed["status"] == "MEASURED"
+    assert parsed["key_source"] == "ENV"
+    assert ambient_key not in res
+    assert post_log.read_text("utf-8").splitlines()[0].endswith("|" + ambient_key[:12])

@@ -29,6 +29,7 @@ _FORBIDDEN_FILENAMES = {
     ".env",
     "paper.db",
     "m2-research.db",
+    ".tenseat-neon-v1.sqlite",
     "tenseat-neon-v1.sqlite",
     "tenseat-neon-activation-v1.sqlite",
 }
@@ -135,7 +136,8 @@ def _check_span_ref(raw, ref, *, require_keys=()):
 
 def _validate_target_path(path):
     p = Path(path)
-    if p.name.casefold() in _FORBIDDEN_FILENAMES or p.name.casefold().startswith("tenseat-neon-"):
+    name = p.name.casefold()
+    if name in _FORBIDDEN_FILENAMES or name.lstrip(".").startswith("tenseat-neon-"):
         raise ValueError("FORBIDDEN_OUTPUT_PATH")
     if p.exists():
         raise ValueError("OUTPUT_ALREADY_EXISTS")

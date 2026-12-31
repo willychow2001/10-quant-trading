@@ -381,9 +381,27 @@ def test_refuses_m1_db_and_forbidden_paths(tmp_path):
         sub.Adapter(str(m1_db))
     assert m1_db.read_bytes() == before
 
-    for bad_name in ("paper.db", "m2-research.db", "tenseat-neon-v1.sqlite", "tenseat-neon-activation-v1.sqlite"):
+    for bad_name in (
+        ".env",
+        "paper.db",
+        "m2-research.db",
+        ".tenseat-neon-v1.sqlite",
+        ".tenseat-neon-v1.sqlite-wal",
+        ".tenseat-neon-v1.sqlite-shm",
+        ".tenseat-neon-v1.sqlite-journal",
+        ".tenseat-neon-v1.sqlite.lock",
+        ".TENSEAT-NEON-V1.SQLITE-WAL",
+        ".tenseat-neon-activation-v1.sqlite",
+        ".tenseat-neon-activation-v1.sqlite-wal",
+        "tenseat-neon-v1.sqlite",
+        "tenseat-neon-v1.sqlite-wal",
+        "tenseat-neon-activation-v1.sqlite",
+        "tenseat-neon-activation-v1.sqlite-shm",
+    ):
         with pytest.raises(ValueError, match="FORBIDDEN_OUTPUT_PATH"):
             gds._validate_target_path(tmp_path / bad_name)
+    assert gds._validate_target_path(tmp_path / "apple.db") == tmp_path / "apple.db"
+    assert gds._validate_target_path(tmp_path / "summary.json") == tmp_path / "summary.json"
 
 
 def test_cli_synthetic_round_trip(tmp_path, capsys):
